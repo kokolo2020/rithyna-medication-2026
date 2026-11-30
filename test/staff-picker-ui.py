@@ -18,7 +18,7 @@ with sync_playwright() as p:
   def route(r):
    act=parse_qs(urlparse(r.request.url).query)['action'][0]
    if act=='staff-picker':
-    assert r.request.post_data_json=={'code':code};r.fulfill(json={'names':[{'key':'sample nurse','name':'Sample Nurse'}]});return
+    assert r.request.post_data_json=={'code':code};r.fulfill(json={'names':[{'key':'sample nurse','name':'Sample Nurse'},{'key':None,'name':'New Nurse'}]});return
    if act=='login':
     sent.append(r.request.post_data_json);r.fulfill(json={'accessToken':'fixture','arrivalUpdated':True});return
    r.fulfill(json={'session':{'member':{'id':'sample','name':'Sample Nurse','role':'nurse'},'scheduleAdmin':False},'schedule':{'date':'2042-08-31','serverNowMs':2283130890000,'slots':[]},'history':{'entries':[]}}[act])
@@ -27,6 +27,7 @@ with sync_playwright() as p:
   page.goto(url);expect(page.locator('#email')).to_be_visible();expect(page.get_by_role('combobox',name='Nurse name')).to_have_count(0)
   page.goto(url+'#nurse-list='+code)
   expect(page.get_by_role('option',name='Sample Nurse')).to_have_count(1)
+  expect(page.get_by_role("option",name="New Nurse (PIN not set)")).to_be_disabled()
   expect(page.locator('#email')).not_to_be_visible()
   page.get_by_role('combobox',name='Nurse name').select_option('sample nurse')
   page.locator('#password').fill('837441');page.locator('#login-submit').click()

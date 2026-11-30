@@ -697,7 +697,7 @@ async function openStaffLink(){
   void get(true);
  });
  rotate.disabled=true;
- const panel=el("div","note-gallery-panel",title,el("p","muted","Share only with your nurses. The link lists nurses who have a PIN, but never signs anyone in."),
+ const panel=el("div","note-gallery-panel",title,el("p","muted","Share only with your nurses. The link lists all active nurses. Nurses need their own PIN to sign in."),
   label("Nurse link","person",field),msg,el("div","actions",copy,open,rotate,button("Close",null,"button",()=>dialog.close())));
  dialog.replaceChildren(panel);dialog.showModal();
  async function get(rotateLink){
@@ -801,8 +801,12 @@ function amendmentAudit(row){
  return el("div","record-audit",el("p","meta",(row.voided?"Deleted by ":"Edited by ")+val(row.amendedBy,"Unknown")+
   (row.amendedAt?" · "+noteStamp(row.amendedAt):"")),row.amendmentReason?el("p","meta","Reason: "+row.amendmentReason):null);
 }
+function canAmendRow(row,kind){
+ return Boolean(state.amendmentsEnabled||
+  (kind==="dose"&&state.member?.role==="nurse"&&row.canAmend===true&&row.loggedById===state.member.id));
+}
 function amendmentActions(row,kind){
- if(!state.amendmentsEnabled||!Number.isInteger(row.revision)||row.voided)return null;
+ if(!canAmendRow(row,kind)||!Number.isInteger(row.revision)||row.voided)return null;
  const iconAction=(title,shape,operation)=>{
   const control=button("",shape,"icon-button record-amend-icon",()=>editCareRecord(row,kind,operation));
   control.setAttribute("aria-label",title);control.title=title;return control;
@@ -822,7 +826,7 @@ function amendmentArchive(rows,kind){
 }
 function editCareRecord(row,kind,operation){
  const dialog=$("record-dialog"),session=state.version;
- if(dialog.open||!state.amendmentsEnabled||row.voided||!Number.isInteger(row.revision))return;
+ if(dialog.open||!canAmendRow(row,kind)||row.voided||!Number.isInteger(row.revision))return;
  const deleting=operation==="void",dose=kind==="dose";
  const title=el("h2","",(deleting?"Delete ":"Edit ")+(dose?"medication record":"care note"));title.id="record-title";
  const form=el("form"),stamp=!dose&&row.occurredAt?new Date(row.occurredAt):null;
@@ -849,7 +853,7 @@ function editCareRecord(row,kind,operation){
  let busy=false;dialog.oncancel=e=>{if(busy)e.preventDefault();};
  const warn=x=>{feedback.textContent=x;feedback.hidden=false;};
  form.addEventListener("submit",async e=>{
-  e.preventDefault();if(busy||session!==state.version||!state.amendmentsEnabled)return;
+  e.preventDefault();if(busy||session!==state.version||!canAmendRow(row,kind))return;
   if(!reason.value.trim()){warn("Enter a reason first.");return;}
   if(!deleting&&Boolean(date.value)!==Boolean(time.value)){warn("Enter both a Bangkok date and time, or leave both blank for a note.");return;}
   busy=true;save.disabled=cancel.disabled=true;feedback.hidden=true;
@@ -863,7 +867,7 @@ function editCareRecord(row,kind,operation){
   }catch(ex){
    if(session!==state.version)return;
    if(ex.status===401){signout("Your session expired. Sign in again.");return;}
-   warn(ex.status===400?"Check the date, time, note, and reason.":
+   warn(ex.status===403&&state.member?.role==="nurse"?"You can only change your own records during your current shift. Ask Papa for other corrections.":ex.status===400?"Check the date, time, note, and reason.":
     "This change could not be confirmed. Close this form and refresh before trying again.");
    if(ex.status===400)save.disabled=false;
   }finally{busy=false;cancel.disabled=false;}
@@ -1105,11 +1109,13 @@ async function loadStaffPicker(){
  try{
   const rows=dataShape(await api("staff-picker",{method:"POST",data:{code:staffLinkCode},token:null}),"names");
   for(const row of rows){
-   if(typeof row.name!=="string"||!/^[a-z0-9][a-z0-9 -]{0,39}$/.test(row.key||""))continue;
-   const option=el("option","",row.name);option.value=row.key;picker.append(option);
+   if(typeof row.name!=="string"||!row.name.trim())continue;
+   const enabled=/^[a-z0-9][a-z0-9 -]{0,39}$/.test(row.key||"");
+   const option=el("option","",row.name+(enabled?"":" (PIN not set)"));
+   option.value=enabled?row.key:"";option.disabled=!enabled;picker.append(option);
   }
   picker.disabled=false;
-  info.textContent=rows.length?"":"No nurse PINs have been set yet.";
+  info.textContent=rows.length?"":"No active nurses are listed yet.";
  }catch{
   info.replaceChildren(document.createTextNode("This staff link can’t load. Ask Papa for the current link, or "),
    el("a","","use regular sign-in."));
@@ -1122,6 +1128,7 @@ $("staff-role")?.addEventListener("change",()=>{
  const pwd=$("password"),nurse=$("staff-role").value==="nurse";
  pwd.value="";pwd.placeholder=nurse?"6-digit nurse PIN":"";
  pwd.autocomplete=nurse?"off":"current-password";
+ if($("staff-link-help"))$("staff-link-help").hidden=!nurse||Boolean(staffLinkCode);
  $("login-error").hidden=true;
 });
 loginForm.addEventListener("submit",async e=>{

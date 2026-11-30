@@ -282,8 +282,9 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         return respond(200,{month,tomorrow,events:rows.data.map(clean),tomorrowEvents:next.data.map(clean)});
       }
       if(action==="amend-record"){
-        if(!amendmentsEnabled||!lookup.scheduleAdmin)return forbidden();
+        if(!amendmentsEnabled||(!lookup.scheduleAdmin&&actor.role!=="nurse"))return forbidden();
         const {kind,id,revision,operation,date,time,text,reason}=await readBody(request)||{};
+        if(!lookup.scheduleAdmin&&kind!=="dose")return forbidden();
         if(!["dose","note"].includes(kind)||typeof id!=="string"||!UUID.test(id)||!Number.isInteger(revision)||revision<0||revision>=2147483647
           ||!["edit","void"].includes(operation)||typeof reason!=="string"||!reason.trim()||Array.from(reason.trim()).length>300)
           return bodyInvalid("Choose a record and provide a reason.");
@@ -398,7 +399,13 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         const historyFields = "id,slot_id,slot_label,scheduled_time,scheduled_date,actual_date,actual_time,given_by_id,given_by_name,logged_by_id,logged_by_name,items,note,recorded_at"+(amendmentsEnabled?AMENDMENT_COLUMNS:"");
         const result = await upstream("/rest/v1/"+(amendmentsEnabled?"care_effective_entries":"care_entries")+"?select=" + historyFields + "&order=actual_date.desc,actual_time.desc,id.desc&limit=500", {token});
         if (!result.ok || !Array.isArray(result.data)) return unavailable();
-        return respond(200, {entries:result.data.map(entry)});
+        let own=new Set();
+        if(staffEnabled&&amendmentsEnabled&&actor.role==="nurse"){
+          // Missing roster or transient permission check: read history but hide corrections.
+          const rights=await upstream("/rest/v1/rpc/care_own_shift_entry_ids",{token,body:{}}).catch(()=>null);
+          if(rights?.ok&&Array.isArray(rights.data))own=new Set(rights.data.filter(x=>typeof x==="string"&&UUID.test(x)));
+        }
+        return respond(200,{entries:result.data.map(row=>({...entry(row),...(own.has(row.id)&&row.logged_by_id===actor.id&&!row.voided?{canAmend:true}:{})}))});
       }
 
       const body = await readBody(request);
