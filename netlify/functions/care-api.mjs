@@ -222,16 +222,23 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         if(!check.ok)return unavailable();
         if(check.data?.authorized!==true)return check.data?.error==="busy"?
           fail(429,"Wait a moment before trying again.","relay_limit"):forbidden();
-        const reply=await transport("https://rtc.live.cloudflare.com/v1/turn/keys/"+turn.id+"/credentials/generate-ice-servers",{
-          method:"POST",headers:{authorization:"Bearer "+turn.token,"content-type":"application/json",accept:"application/json"},
-          body:JSON.stringify({ttl:1200}),signal:AbortSignal.timeout(5000),redirect:"error"
-        });
-        if(!reply.ok)return unavailable();
-        const raw=await reply.json().catch(()=>null);
-        if(!Array.isArray(raw?.iceServers)||raw.iceServers.length>10)return unavailable();
-        const allowed=new Set(["turn:turn.cloudflare.com:3478?transport=udp","turns:turn.cloudflare.com:443?transport=tcp"]);
-        const valid=raw.iceServers.flatMap(item=>{
-          const urls=(Array.isArray(item?.urls)?item.urls:[item?.urls]).filter(u=>allowed.has(u));
+        const provider=turn.provider==="metered"?
+          await transport("https://"+turn.slug+".metered.live/api/v1/turn/credentials?"+new URLSearchParams({apiKey:turn.token,region:"global"}),{
+            method:"GET",headers:{accept:"application/json"},signal:AbortSignal.timeout(5000),redirect:"error"
+          }):
+          await transport("https://rtc.live.cloudflare.com/v1/turn/keys/"+turn.id+"/credentials/generate-ice-servers",{
+            method:"POST",headers:{authorization:"Bearer "+turn.token,"content-type":"application/json",accept:"application/json"},
+            body:JSON.stringify({ttl:1200}),signal:AbortSignal.timeout(5000),redirect:"error"
+          });
+        if(!provider.ok)return unavailable();
+        const raw=await provider.json().catch(()=>null);
+        const ice=turn.provider==="metered"?raw:raw?.iceServers;
+        if(!Array.isArray(ice)||ice.length>10)return unavailable();
+        const cloudflare=new Set(["turn:turn.cloudflare.com:3478?transport=udp","turns:turn.cloudflare.com:443?transport=tcp"]);
+        const allowed=u=>typeof u==="string"&&(turn.provider==="metered"?
+          /^(?:turns:[a-z0-9-]+\.relay\.metered\.ca:443(?:\?transport=tcp)?|turn:[a-z0-9-]+\.relay\.metered\.ca:(?:443|80)(?:\?transport=(?:tcp|udp))?)$/i.test(u):cloudflare.has(u));
+        const valid=ice.flatMap(item=>{
+          const urls=(Array.isArray(item?.urls)?item.urls:[item?.urls]).filter(allowed);
           return urls.length&&[item?.username,item?.credential].every(x=>typeof x==="string"&&x.length>=8&&x.length<=512&&!/\s/.test(x))?
             [{urls:[...new Set(urls)],username:item.username,credential:item.credential}]:[];
         });
@@ -594,12 +601,19 @@ export function createLiveHandler({env=process.env,transport=fetch}={}) {
   const url=env.ICARE_LIVE_ORIGIN;
   const db=env.ICARE_LIVE_SUPABASE_URL,key=env.ICARE_LIVE_SUPABASE_PUBLISHABLE_KEY;
   const turnId=env.ICARE_TURN_KEY_ID,turnToken=env.ICARE_TURN_KEY_TOKEN;
-  const remote=env.ICARE_VIDEO_MODE==="remote";
-  const turn=remote&&/^[a-z0-9_-]{16,128}$/i.test(turnId||"")&&/^[a-z0-9._~-]{16,512}$/i.test(turnToken||"")?{id:turnId,token:turnToken}:null;
+  const mode=env.ICARE_VIDEO_MODE;
+  const remote=mode==="remote"||mode==="remote-metered";
+  const slug=env.ICARE_METERED_APP_SLUG,meteredToken=env.ICARE_METERED_TURN_CREDENTIAL_KEY;
+  const notAfter=Date.parse(env.ICARE_METERED_TEST_EXPIRES_AT||"");
+  const cloudflare=mode==="remote"&&/^[a-z0-9_-]{16,128}$/i.test(turnId||"")&&/^[a-z0-9._~-]{16,512}$/i.test(turnToken||"")?{id:turnId,token:turnToken}:null;
+  const metered=mode==="remote-metered"&&/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(slug||"")&&/^[a-z0-9._~-]{16,256}$/i.test(meteredToken||"")&&Number.isFinite(notAfter)?
+    {provider:"metered",slug,token:meteredToken,notAfter}:null;
   return async request=>{
     if (!UUID.test(id||"") || !/^[^\s@]+@[^\s@]+$/.test(email||"") ||
         new URL(request.url).protocol!=="https:" || url!==new URL(request.url).origin ||
         url==="https://icare-isolated-lab.netlify.app" || !db || !key) return unavailable();
+    const now=Date.now();
+    const turn=cloudflare||(metered&&metered.notAfter>now+16*60*1000&&metered.notAfter<=now+120*60*1000?metered:null);
     return createHandler({transport,liveOwner:{id,email},amendmentsEnabled:true,staffEnabled:env.ICARE_LIVE_STAFF_PIN!=="false",videoEnabled:env.ICARE_ENABLE_VIDEO_PILOT==="true"&&env.ICARE_VIDEO_PILOT_ORIGIN===url&&(!remote||!!turn),turn,env:{SUPABASE_URL:db,SUPABASE_ANON_KEY:key}})(request);
   };
 }

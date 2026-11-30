@@ -14,6 +14,11 @@ function create(overrides={},relayPermitted=false){
  const calls=[],providerCalls=[];
  const transport=async(raw,options)=>{
   const url=new URL(raw),path=url.pathname,token=options.headers.authorization;
+  if(url.origin==="https://fixture-metered.metered.live"){
+   providerCalls.push({url:path,apiKey:url.searchParams.get("apiKey"),region:url.searchParams.get("region"),method:options.method,auth:token});
+   return Response.json([{urls:"stun:global.relay.metered.ca:80"},{urls:"turns:global.relay.metered.ca:443?transport=tcp",username:"fixture-username",credential:"fixture-password"},
+     {urls:"turn:attacker.test:443",username:"fixture-username",credential:"fixture-password"}]);
+  }
   if(url.origin==="https://rtc.live.cloudflare.com"){
    providerCalls.push({url:path,auth:token,payload:JSON.parse(options.body)});
    return Response.json({iceServers:[{urls:["stun:stun.cloudflare.com:3478"]},
@@ -84,4 +89,20 @@ test("remote credentials are confined to a current authorized call and omit iden
  assert.equal(result.headers.get("cache-control"),"no-store, private");
  assert.deepEqual(await result.json(),{iceServers:[{urls:["turns:turn.cloudflare.com:443?transport=tcp","turn:turn.cloudflare.com:3478?transport=udp"],username:"fixture-username",credential:"fixture-password"}]});
  assert.deepEqual(ok.providerCalls,[{url:"/v1/turn/keys/"+config.ICARE_TURN_KEY_ID+"/credentials/generate-ice-servers",auth:"Bearer "+config.ICARE_TURN_KEY_TOKEN,payload:{ttl:1200}}]);
+});
+
+test("Metered pilot requires a short window and scoped credential-only lookup",async()=>{
+ const base={ICARE_VIDEO_MODE:"remote-metered",ICARE_METERED_APP_SLUG:"fixture-metered",ICARE_METERED_TURN_CREDENTIAL_KEY:"fixture-credential-key-01"};
+ const expires=mins=>new Date(Date.now()+mins*60000).toISOString();
+ for(const duration of [-1,5,140]){
+   const h=create({...base,ICARE_METERED_TEST_EXPIRES_AT:expires(duration)},true);
+   assert.equal((await (await h.handler(request("session"))).json()).videoEnabled,undefined);
+   assert.equal((await h.handler(request("video-relay",{id:operation}))).status,403);
+   assert.equal(h.providerCalls.length,0);
+ }
+ const h=create({...base,ICARE_METERED_TEST_EXPIRES_AT:expires(45)},true);
+ const out=await h.handler(request("video-relay",{id:operation},"nurse"));
+ assert.equal(out.status,200);
+ assert.deepEqual(await out.json(),{iceServers:[{urls:["turns:global.relay.metered.ca:443?transport=tcp"],username:"fixture-username",credential:"fixture-password"}]});
+ assert.deepEqual(h.providerCalls,[{url:"/api/v1/turn/credentials",apiKey:base.ICARE_METERED_TURN_CREDENTIAL_KEY,region:"global",method:"GET",auth:undefined}]);
 });
