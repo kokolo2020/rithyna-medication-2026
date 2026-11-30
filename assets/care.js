@@ -58,6 +58,7 @@ async function api(action,{method="GET",data,token=state.token,date}={}) {
  return json;
 }
 function signout(message="") {
+ if(loginParent&&!loginForm.parentNode)loginParent.append(loginForm);
  clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
  state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
  if($("record-dialog").open)$("record-dialog").close();
@@ -594,13 +595,14 @@ function openRecord(initialSlot){
   schedDate.value=state.day||openedDate;actualDate.value=current.day;setChoices(String(initialSlot.id));actualTime.focus();
  }else{setChoices();void loadSlots();schedDate.focus();}
 }
-$("login-form").addEventListener("submit",async e=>{
+const loginForm=$("login-form"),loginParent=loginForm.parentNode;
+loginForm.addEventListener("submit",async e=>{
  e.preventDefault();
- const err=$("login-error"),submit=$("login-submit"),pwd=$("password");
+ const err=$("login-error"),submit=$("login-submit"),pwd=$("password"),name=$("email");
  if(submit.disabled)return;
  const v=++state.version;
  err.hidden=true;submit.disabled=true;submit.textContent="Signing in…";
- const request={name:$("email").value.trim(),password:pwd.value};pwd.value="";
+ const request={name:name.value.trim(),password:pwd.value};
  try{
   const auth=await api("login",{method:"POST",data:request,token:null});
   request.password="";
@@ -610,13 +612,15 @@ $("login-form").addEventListener("submit",async e=>{
   if(v!==state.version)return;
   if(!session.member?.id||!session.member?.name||!["papa","nurse"].includes(session.member.role))throw new ApiError(403);
   state.token=auth.accessToken;state.member=session.member;state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.route="today";
-  $("email").value="";say();shell();void loadCare();
+  // Removing the successful form lets the browser offer to save the PIN.
+  // The app itself never stores it. The same cleared form returns at sign-out.
+  loginForm.remove?.();name.value="";say();shell();void loadCare();
  }catch(ex){
   if(v!==state.version)return;
   err.textContent=ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
   err.hidden=false;
  }finally{
-  request.password="";submit.disabled=false;submit.textContent="Sign in";
+  request.password="";pwd.value="";submit.disabled=false;submit.textContent="Sign in";
  }
 });
 for(const b of document.querySelectorAll("[data-route]"))b.addEventListener("click",()=>route(b.dataset.route));
