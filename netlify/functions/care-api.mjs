@@ -4,7 +4,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
   ["login", "POST"], ["session", "GET"], ["schedule", "GET"],
-  ["history", "GET"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["add-note","POST"], ["roster","GET"], ["roster-change","POST"], ["current-nurse-card","GET"], ["nurse-photo","POST"], ["therapy-login","POST"], ["therapy","GET"], ["therapy-update","POST"]
+  ["history", "GET"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["add-note","POST"], ["roster","GET"], ["roster-change","POST"], ["current-nurse-card","GET"], ["nurse-photo","POST"], ["therapy-login","POST"], ["therapy","GET"], ["therapy-update","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
 const bangkokDay = (instant) => {
@@ -64,6 +64,11 @@ function member(row) {
   return {id:row.user_id, name:row.display_name, role:row.role};
 }
 
+const AMENDMENT_COLUMNS=",revision,voided,amended_at,amended_by_name,reason";
+function amendmentFields(row){
+ return Number.isInteger(row.revision)?{revision:row.revision,voided:row.voided===true,
+  amendedAt:row.amended_at,amendedBy:row.amended_by_name,amendmentReason:row.reason}:{};
+}
 function entry(row) {
   return {
     id:row.id,
@@ -79,7 +84,8 @@ function entry(row) {
     note:row.note,
     recordedAt:row.recorded_at,
     slotLabel:row.slot_label,
-    scheduledTime:String(row.scheduled_time).slice(0,5)
+    scheduledTime:String(row.scheduled_time).slice(0,5),
+    ...amendmentFields(row)
   };
 }
 
@@ -96,7 +102,7 @@ async function readBody(request, limit=MAX_BODY) {
   } catch { return null; }
 }
 
-export function createHandler({env = process.env, transport = fetch, demoNames = false, liveOwner = null, rosterEnabled = false, therapyEnabled = false, clock = Date.now} = {}) {
+export function createHandler({env = process.env, transport = fetch, demoNames = false, liveOwner = null, rosterEnabled = false, therapyEnabled = false, amendmentsEnabled = false, clock = Date.now} = {}) {
   return async function careApi(request) {
     const url = new URL(request.url);
     const action = url.searchParams.get("action") || "";
@@ -130,7 +136,7 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       if (!actor || actor.id.toLowerCase() !== validated.data.id.toLowerCase()) return {error:forbidden()};
       if(liveOwner && actor.id!==liveOwner.id) return {error:forbidden()};
       const rosterAdmin=actor.role==="papa" && validated.data.app_metadata?.icare_schedule_admin===true;
-      return {actor, scheduleAdmin:Boolean(liveOwner && rosterAdmin), rosterAdmin};
+      return {actor, scheduleAdmin:Boolean((liveOwner || amendmentsEnabled) && rosterAdmin), rosterAdmin};
     };
     const bodyInvalid = error => fail(400, error, "invalid_request");
 
@@ -199,7 +205,7 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       const actor = lookup.actor;
 
       const canRoster = rosterEnabled && (actor.role==="nurse" || lookup.rosterAdmin);
-      if (action === "session") return respond(200, {member:actor,...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),...(canRoster?{rosterEnabled:true}:{})});
+      if (action === "session") return respond(200, {member:actor,...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),...(canRoster?{rosterEnabled:true}:{}),...(amendmentsEnabled&&lookup.scheduleAdmin?{amendmentsEnabled:true}:{})});
       if(action==="current-nurse-card"||action==="nurse-photo"){
         if(!canRoster||!lookup.rosterAdmin)return forbidden();
         if(action==="current-nurse-card"){
@@ -243,11 +249,38 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         if (r.data?.code==="22023") return bodyInvalid("The roster date is no longer editable.");
         return unavailable();
       }
+      if(action==="amend-record"){
+        if(!amendmentsEnabled||!lookup.scheduleAdmin)return forbidden();
+        const {kind,id,revision,operation,date,time,text,reason}=await readBody(request)||{};
+        if(!["dose","note"].includes(kind)||typeof id!=="string"||!UUID.test(id)||!Number.isInteger(revision)||revision<0||revision>=2147483647
+          ||!["edit","void"].includes(operation)||typeof reason!=="string"||!reason.trim()||Array.from(reason.trim()).length>300)
+          return bodyInvalid("Choose a record and provide a reason.");
+        let happenedAt=null;
+        if(operation==="edit"){
+          if(typeof text!=="string"||Array.from(text.trim()).length>1000||(kind==="note"&&!text.trim()))
+           return bodyInvalid("Check the note text.");
+          if(kind==="dose"||date||time){
+           if(!realDate(date)||typeof time!=="string"||!TIME.test(time))return bodyInvalid("Choose the recorded Bangkok date and time.");
+           const when=Date.parse(date+"T"+time+":00+07:00");
+           if(!Number.isFinite(when)||when>clock())return bodyInvalid("Enter a Bangkok time that has passed.");
+           happenedAt=new Date(when).toISOString();
+          }
+        }
+        const r=await upstream("/rest/v1/rpc/care_amend_record",{token,body:{p_kind:kind,p_id:id,p_version:revision,
+         p_operation:operation,p_happened_at:happenedAt,p_body:operation==="edit"?text.trim():null,p_reason:reason.trim()}});
+        if(r.status===401)return unauthenticated();
+        if(r.status===403||r.data?.code==="42501")return forbidden();
+        if(r.data?.code==="40001")return fail(409,"This record changed. Refresh before trying again.","amendment_conflict");
+        if(r.data?.code==="22023")return bodyInvalid("Check the amendment.");
+        return r.ok&&r.data===revision+1?respond(200,{revision:r.data}):unavailable();
+      }
       if (action === "notes" || action === "add-note") {
-        if (!liveOwner || actor.id!==liveOwner.id) return forbidden();
-        const publicNote = row => ({id:row.id,text:row.body,createdAt:row.created_at,occurredAt:row.occurred_at ?? null});
+        if (!(liveOwner && actor.id===liveOwner.id) && !(amendmentsEnabled && lookup.scheduleAdmin)) return forbidden();
+        const publicNote = row => ({id:row.id,text:row.body,createdAt:row.created_at,occurredAt:row.occurred_at ?? null,...amendmentFields(row)});
         if (action === "notes") {
-          const r=await upstream("/rest/v1/care_notes?select=id,body,created_at,occurred_at&order=created_at.desc,id.desc&limit=200",{token});
+          const source=amendmentsEnabled?"care_effective_notes":"care_notes";
+          const fields="id,body,created_at,occurred_at"+(amendmentsEnabled?AMENDMENT_COLUMNS:"");
+          const r=await upstream("/rest/v1/"+source+"?select="+fields+"&order=created_at.desc,id.desc&limit=200",{token});
           if (!r.ok || !Array.isArray(r.data)) return unavailable();
           return respond(200,{notes:r.data.map(publicNote)});
         }
@@ -314,8 +347,8 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         return respond(200, {slots, date, serverNowMs});
       }
       if (action === "history") {
-        const historyFields = "id,slot_id,slot_label,scheduled_time,scheduled_date,actual_date,actual_time,given_by_id,given_by_name,logged_by_id,logged_by_name,items,note,recorded_at";
-        const result = await upstream("/rest/v1/care_entries?select=" + historyFields + "&order=actual_date.desc,actual_time.desc,id.desc&limit=500", {token});
+        const historyFields = "id,slot_id,slot_label,scheduled_time,scheduled_date,actual_date,actual_time,given_by_id,given_by_name,logged_by_id,logged_by_name,items,note,recorded_at"+(amendmentsEnabled?AMENDMENT_COLUMNS:"");
+        const result = await upstream("/rest/v1/"+(amendmentsEnabled?"care_effective_entries":"care_entries")+"?select=" + historyFields + "&order=actual_date.desc,actual_time.desc,id.desc&limit=500", {token});
         if (!result.ok || !Array.isArray(result.data)) return unavailable();
         return respond(200, {entries:result.data.map(entry)});
       }
@@ -361,7 +394,7 @@ export function createPilotHandler({env = process.env, transport = fetch} = {}) 
     try { allowed = new URL(env.ICARE_PILOT_ORIGIN); } catch { return unavailable(); }
     if (allowed.protocol !== "https:" || allowed.origin !== env.ICARE_PILOT_ORIGIN ||
         allowed.origin !== new URL(request.url).origin) return unavailable();
-    return createHandler({transport, therapyEnabled:allowed.origin==="https://icare-isolated-lab.netlify.app" && env.ICARE_PILOT_THERAPY==="true", rosterEnabled:allowed.origin==="https://icare-isolated-lab.netlify.app" && env.ICARE_PILOT_ROSTER==="true", demoNames:allowed.origin==="https://icare-isolated-lab.netlify.app", env:{
+    return createHandler({transport, amendmentsEnabled:allowed.origin==="https://icare-isolated-lab.netlify.app" && env.ICARE_PILOT_AMENDMENTS==="true", therapyEnabled:allowed.origin==="https://icare-isolated-lab.netlify.app" && env.ICARE_PILOT_THERAPY==="true", rosterEnabled:allowed.origin==="https://icare-isolated-lab.netlify.app" && env.ICARE_PILOT_ROSTER==="true", demoNames:allowed.origin==="https://icare-isolated-lab.netlify.app", env:{
       SUPABASE_URL:env.ICARE_PILOT_SUPABASE_URL,
       SUPABASE_ANON_KEY:env.ICARE_PILOT_SUPABASE_PUBLISHABLE_KEY
     }})(request);

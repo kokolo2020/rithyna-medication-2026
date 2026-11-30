@@ -316,3 +316,30 @@ test("profile portrait is visible and writable only to a roster-admin Papa", asy
  assert.equal((await on(req("nurse-photo",{body:{nurseId:b,jpeg:null}}))).status,403);
  assert.equal(calls.length,2);
 });
+
+test("record amendments are opt-in and Papa-scoped; the corrected view retains void markers", async()=>{
+ const calls=[];let role="papa";
+ const transport=async(raw,opts)=>{
+  const u=new URL(raw);
+  if(u.pathname==="/auth/v1/user")return json({id:a,app_metadata:{icare_schedule_admin:true}});
+  if(u.pathname==="/rest/v1/care_members")return json([member(role)]);
+  calls.push({path:u.pathname,body:JSON.parse(opts.body||"{}")});
+  if(u.pathname.endsWith("care_amend_record"))return json(1);
+  if(u.pathname.endsWith("care_effective_entries"))return json([{...saved,revision:1,voided:true,reason:"Fictional duplicate"}]);
+  assert.fail(u.pathname);
+ };
+ const clock=()=>Date.parse("2042-08-06T11:38:00Z");
+ const live=createHandler({env:cfg,transport,clock,amendmentsEnabled:true});
+ const disabled=createHandler({env:cfg,transport,clock});
+ const amend={kind:"dose",id:e,revision:0,operation:"edit",date:"2042-08-06",time:"06:00",text:"Fictional note",reason:"Verified sample"};
+ assert.equal((await disabled(req("amend-record",{body:amend}))).status,403);
+ assert.equal((await live(req("amend-record",{token:false,body:amend}))).status,401);
+ assert.equal((await live(req("amend-record",{body:{...amend,time:"23:00"}}))).status,400);
+ assert.equal((await live(req("amend-record",{body:amend}))).status,200);
+ assert.deepEqual(calls[0].body,{p_kind:"dose",p_id:e,p_version:0,p_operation:"edit",p_happened_at:"2042-08-05T23:00:00.000Z",p_body:"Fictional note",p_reason:"Verified sample"});
+ role="nurse";
+ assert.equal((await live(req("amend-record",{body:amend}))).status,403);
+ const view=await (await live(req("history"))).json();
+ assert.equal(view.entries[0].voided,true);
+ assert.equal(view.entries[0].revision,1);
+});

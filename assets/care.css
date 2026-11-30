@@ -151,3 +151,9 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
  .schedule-edit-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
  .schedule-edit-row .button{grid-column:1/-1;justify-self:end}
 }
+
+.record-amend-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.record-audit{padding-top:5px}
+.deleted-records{padding:12px;margin-top:14px}
+.deleted-records summary{cursor:pointer;font-weight:750;min-height:32px;color:var(--deep)}
+.deleted-entry{padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}

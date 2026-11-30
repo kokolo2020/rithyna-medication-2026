@@ -2,7 +2,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const state = {
-  token:null, member:null, scheduleAdmin:false, rosterEnabled:false, rosterRead:0, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", route:"today",
+  token:null, member:null, scheduleAdmin:false, amendmentsEnabled:false, rosterEnabled:false, rosterRead:0, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", route:"today",
   load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteMedName:"", noteMedAmount:"", noteMedOpen:false, noteWhen:null, noteRetry:null, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
 };
 const tz = "Asia/Bangkok";
@@ -60,7 +60,7 @@ async function api(action,{method="GET",data,token=state.token,date}={}) {
 function signout(message="") {
  if(loginParent&&!loginForm.parentNode)loginParent.append(loginForm);
  clockAnchor=null;clearNurseCard();clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
- state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.route="today";state.load="idle";state.day="";state.rosterEnabled=false;state.rosterRead++;state.uncertain=new Set();state.confirming=new Set();
+ state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.route="today";state.load="idle";state.day="";state.rosterEnabled=false;state.rosterRead++;state.uncertain=new Set();state.confirming=new Set();
  if($("record-dialog").open)$("record-dialog").close();
  $("record-dialog").replaceChildren();$("workspace").replaceChildren();$("password").value="";
  $("login-error").textContent="";$("login-error").hidden=true;
@@ -154,15 +154,16 @@ function refreshButton(){
 }
 function dayProgress(){
  const total=state.slots.length;
- const done=state.slots.filter(s=>recorded(s.id,state.day)).length;
+ const done=state.slots.filter(s=>{const row=recorded(s.id,state.day);return row&&!row.voided;}).length;
  const complete=total>0&&done===total;
  const entries=[];
  for(const r of state.rows){
-  if(r.actualDate!==state.day)continue;
+  if(r.voided||r.actualDate!==state.day)continue;
   const scheduled=state.progressOrder==="scheduled"&&r.scheduledDate===state.day&&Boolean(hm(r.scheduledTime));
   entries.push({time:hm(scheduled?r.scheduledTime:r.actualTime),scheduled,kind:"medication",row:r,id:val(r.id)});
  }
  if(state.scheduleAdmin&&state.noteStatus==="ready")for(const n of state.notes){
+  if(n.voided)continue;
   const date=new Date(n.occurredAt||n.createdAt||"");
   if(!Number.isFinite(date.valueOf()))continue;
   const parts=Object.fromEntries(dateFmt.formatToParts(date).map(p=>[p.type,p.value]));
@@ -239,20 +240,22 @@ function render(){
  if(state.load!=="ready"){root.append(empty("Care information couldn’t load","No new record can be made until the schedule and history load. "+emptyMessage,"shield"));syncClock();return;}
  if(today){
   if(!state.slots.length){root.append(empty("No medications scheduled","There are no schedule entries for this date."));syncClock();return;}
-  const pending=state.slots.filter(s=>!recorded(s.id,state.day));
+  const pending=state.slots.filter(s=>{const row=recorded(s.id,state.day);return !row||row.voided;});
   if(!pending.length){root.append(empty("No doses left to record today","Confirmed doses are in Records.","check"));syncClock();return;}
   const collection=el("div","doses");
   for(const s of pending.sort((a,b)=>hm(a.time).localeCompare(hm(b.time)))){
    const day=state.day,key=requestKey(s.id,day);
+   const voided=recorded(s.id,day)?.voided===true;
    const unknown=state.uncertain.has(key),saving=state.confirming.has(key);
    const heading=el("div","dose-heading",tile("pill","coral"),
     el("div","dose-title",el("time","",hm(s.time)||"Time unavailable"),el("h3","",val(s.label,"Scheduled dose"))),
-    status(false,unknown?"Check status":saving?"Saving…":""));
+    status(false,voided?"Record deleted":unknown?"Check status":saving?"Saving…":""));
    const body=el("div","dose-list",medList(s.items));
    if(unknown)body.append(el("p","meta","Save status is uncertain. Check with your team before logging again."));
    const hasItems=Array.isArray(s.items)&&s.items.length>0;
    const a=el("div","actions");
-   if(!unknown&&!saving&&hasItems){
+   if(voided)body.append(el("p","meta","The record was deleted. Check with the care team; this is not a prompt to give the dose again."));
+   if(!voided&&!unknown&&!saving&&hasItems){
     if(hm(s.time)){
      const confirm=button("Given at "+hm(s.time),"check","button primary",()=>void confirmAtScheduledTime(s,day));
      confirm.dataset.confirmTime=hm(s.time);a.append(confirm);
@@ -264,7 +267,10 @@ function render(){
   root.append(collection);
  } else {
   if(!state.rows.length){root.append(empty("No medication records yet","Confirmed entries will appear here.","history"));syncClock();return;}
-  root.append(groupedHistory(state.rows));
+  const visible=state.rows.filter(r=>!r.voided);
+  if(visible.length)root.append(groupedHistory(visible));
+  else root.append(empty("No active medication records","Deleted records are retained for review.","history"));
+  const archive=amendmentArchive(state.rows,"dose");if(archive)root.append(archive);
  }
 
  syncClock();
@@ -477,7 +483,7 @@ function groupedHistory(rows){
   for(const e of group){
    const body=el("div","",el("h3","",val(e.slotLabel,"Scheduled dose")),el("time","",hm(e.actualTime)||"Time unavailable"),
      el("p","meta","Scheduled: "+showDate(e.scheduledDate)+(hm(e.scheduledTime)?" · "+hm(e.scheduledTime):"")),medList(e.items),
-     confirmationDetails(e),e.note?el("p","entry-note",val(e.note)):null);
+     confirmationDetails(e),e.note?el("p","entry-note",val(e.note)):null,amendmentAudit(e),amendmentActions(e,"dose"));
    list.append(el("article","card entry",tile("history"),body,status(true,"Given")));
   }
   section.append(heading,list);wrapper.append(section);
@@ -564,13 +570,85 @@ function renderNotes(root){
  const list=el("div","entries");
  if(state.noteStatus==="loading")list.append(empty("Loading notes","Checking your saved care notes.","note"));
  else if(state.noteStatus==="error")list.append(empty("Notes could not load","Use Refresh notes to try again.","note"));
- else if(!state.notes.length)list.append(empty("No care notes yet","Your notes will appear here.","note"));
- else for(const item of state.notes)list.append(el("article","card entry",tile("note"),el("div","",
+ else if(!state.notes.some(n=>!n.voided))list.append(empty("No care notes yet","Your notes will appear here.","note"));
+ else for(const item of state.notes.filter(n=>!n.voided))list.append(el("article","card entry",tile("note"),el("div","",
    el("p","meta",(item.occurredAt?"Happened ":"Saved ")+noteStamp(item.occurredAt||item.createdAt)),el("p","entry-note",item.text),
-   item.occurredAt?el("small","muted","Saved "+noteStamp(item.createdAt)):null)));
+   item.occurredAt?el("small","muted","Saved "+noteStamp(item.createdAt)):null,amendmentAudit(item),amendmentActions(item,"note"))));
  root.replaceChildren(hero("Care Notes","Daily updates and observations"),form,
    el("div","section-head",el("h2","","Saved notes"),button("Refresh notes","refresh","button",()=>void loadNotes())),list);
+ const archive=amendmentArchive(state.notes,"note");if(archive)root.append(archive);
  syncClock();
+}
+
+function amendmentAudit(row){
+ if(!row.revision)return null;
+ return el("div","record-audit",el("p","meta",(row.voided?"Deleted by ":"Edited by ")+val(row.amendedBy,"Unknown")+
+  (row.amendedAt?" · "+noteStamp(row.amendedAt):"")),row.amendmentReason?el("p","meta","Reason: "+row.amendmentReason):null);
+}
+function amendmentActions(row,kind){
+ if(!state.amendmentsEnabled||!Number.isInteger(row.revision)||row.voided)return null;
+ return el("div","record-amend-actions",button("Edit","note","button",()=>editCareRecord(row,kind,"edit")),
+  button("Delete",null,"button",()=>editCareRecord(row,kind,"void")));
+}
+function amendmentArchive(rows,kind){
+ const removed=rows.filter(r=>r.voided);
+ if(!removed.length||!state.amendmentsEnabled)return null;
+ const section=el("details","card deleted-records",el("summary","","Deleted "+(kind==="note"?"care notes":"medication records")+" ("+removed.length+")"));
+ for(const row of removed){
+  const text=kind==="note"?row.text:val(row.slotLabel,"Medication record");
+  section.append(el("div","deleted-entry",el("strong","",text),kind==="dose"?
+   el("p","meta",showDate(row.actualDate)+" · "+(hm(row.actualTime)||"Time unavailable")):null,amendmentAudit(row)));
+ }
+ return section;
+}
+function editCareRecord(row,kind,operation){
+ const dialog=$("record-dialog"),session=state.version;
+ if(dialog.open||!state.amendmentsEnabled||row.voided||!Number.isInteger(row.revision))return;
+ const deleting=operation==="void",dose=kind==="dose";
+ const title=el("h2","",(deleting?"Delete ":"Edit ")+(dose?"medication record":"care note"));title.id="record-title";
+ const form=el("form"),stamp=!dose&&row.occurredAt?new Date(row.occurredAt):null;
+ const parts=stamp&&Number.isFinite(stamp.valueOf())?
+  Object.fromEntries(dateFmt.formatToParts(stamp).map(t=>[t.type,t.value])):null;
+ const date=input("date","amend-date",dose?row.actualDate:parts?parts.year+"-"+parts.month+"-"+parts.day:"");
+ const time=input("time","amend-time",dose?hm(row.actualTime):parts?timeFmt.format(stamp):"");
+ date.max=now().day;date.required=time.required=dose;
+ const text=el("textarea");text.id="amend-text";text.maxLength=1000;text.rows=3;text.value=val(dose?row.note:row.text);text.required=!dose;
+ const reason=input("text","amend-reason");reason.maxLength=300;reason.required=true;
+ const feedback=el("p","error");feedback.setAttribute("role","alert");feedback.hidden=true;
+ form.append(title,el("p","muted",deleting?
+  dose?"Remove this entry from the active log. The original remains in history, and this will not reopen the dose for another confirmation.":
+       "Remove this note from the active list. The original remains in history.":
+  dose?"Correct the actual time given or note. The original confirmation and medication details stay unchanged.":
+       "Correct the event time or text. The original note stays in history."));
+ if(dose)form.append(el("p","",val(row.slotLabel,"Medication record")+" · "+showDate(row.actualDate)));
+ if(!deleting)form.append(el("div","fields",label("Date (Bangkok)","calendar",date),label("Time (Bangkok)","clock",time)),
+  label(dose?"Record note":"Care note","note",text));
+ form.append(label("Reason","note",reason),feedback);
+ const save=el("button","button primary",deleting?"Delete record":"Save correction");save.type="submit";
+ const cancel=button("Cancel",null,"button",()=>dialog.close());
+ form.append(el("div","actions",cancel,save));dialog.replaceChildren(form);dialog.showModal();
+ let busy=false;dialog.oncancel=e=>{if(busy)e.preventDefault();};
+ const warn=x=>{feedback.textContent=x;feedback.hidden=false;};
+ form.addEventListener("submit",async e=>{
+  e.preventDefault();if(busy||session!==state.version||!state.amendmentsEnabled)return;
+  if(!reason.value.trim()){warn("Enter a reason first.");return;}
+  if(!deleting&&Boolean(date.value)!==Boolean(time.value)){warn("Enter both a Bangkok date and time, or leave both blank for a note.");return;}
+  busy=true;save.disabled=cancel.disabled=true;feedback.hidden=true;
+  try{
+   const result=await api("amend-record",{method:"POST",data:{kind,id:row.id,revision:row.revision,operation,
+    reason:reason.value.trim(),...(!deleting?{date:date.value,time:time.value,text:text.value}:{})}});
+   if(session!==state.version)return;
+   if(result?.revision!==row.revision+1)throw new ApiError(502);
+   dialog.close();dialog.replaceChildren();say(deleting?"Record deleted from the active log.":"Correction saved.");
+   if(dose)void loadCare();else void loadNotes();
+  }catch(ex){
+   if(session!==state.version)return;
+   if(ex.status===401){signout("Your session expired. Sign in again.");return;}
+   warn(ex.status===400?"Check the date, time, note, and reason.":
+    "This change could not be confirmed. Close this form and refresh before trying again.");
+   if(ex.status===400)save.disabled=false;
+  }finally{busy=false;cancel.disabled=false;}
+ });
 }
 
 async function showScheduleSettings(){
@@ -810,7 +888,7 @@ loginForm.addEventListener("submit",async e=>{
   const session=await api("session",{token:auth.accessToken});
   if(v!==state.version)return;
   if(!session.member?.id||!session.member?.name||!["papa","nurse"].includes(session.member.role))throw new ApiError(403);
-  state.token=auth.accessToken;state.member=session.member;state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.rosterEnabled=session.rosterEnabled===true;state.route="today";
+  state.token=auth.accessToken;state.member=session.member;state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.rosterEnabled=session.rosterEnabled===true;state.amendmentsEnabled=session.amendmentsEnabled===true&&session.member.role==="papa";state.route="today";
   // Removing the successful form lets the browser offer to save the PIN.
   // The app itself never stores it. The same cleared form returns at sign-out.
   loginForm.remove?.();name.value="";say();shell();void loadCare();

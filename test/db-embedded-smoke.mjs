@@ -40,6 +40,9 @@ try {
   await db.exec(await readFile(new URL("test/therapy-smoke.sql",repo),"utf8"));
   await db.exec(await readFile(new URL("care-nurse-photos.sql",repo),"utf8"));
   await db.exec(await readFile(new URL("test/nurse-photo-smoke.sql",repo),"utf8"));
+  await db.exec(await readFile(new URL("care-note-event-time.sql",repo),"utf8"));
+  await db.exec(await readFile(new URL("care-record-amendments.sql",repo),"utf8"));
+  await db.exec(await readFile(new URL("test/record-amend-smoke.sql",repo),"utf8"));
   const raw = await readFile(new URL('test/db-smoke.sql',repo),'utf8');
   const smoke = raw.split('\n').filter(x=>!x.trimStart().startsWith('\\')).join('\n')
     .replace(":'care_disposable_staging'", "'I_VERIFIED_DISPOSABLE_STAGING'");
