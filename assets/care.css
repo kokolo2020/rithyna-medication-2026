@@ -294,3 +294,42 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .nurse-qr-wrap{margin:8px 0;display:grid;justify-items:center;gap:6px;text-align:center}
 .nurse-link-qr{display:block;width:min(100%,208px);height:auto;background:#fff;image-rendering:pixelated}
 .nurse-qr-wrap figcaption{font-size:.85rem}
+
+/* Give the schedule room above the fold and make appointment actions distinct. */
+.hero.compact-hero{align-items:center;padding:12px clamp(13px,3vw,22px);border-radius:16px;gap:12px}
+.hero.compact-hero h1{font-size:clamp(1.4rem,3.6vw,1.85rem);margin:3px 0 0;line-height:1.05}
+.hero.compact-hero .eyebrow{font-size:.64rem;letter-spacing:.1em}
+.hero.compact-hero p{font-size:.88rem;margin:4px 0 0}
+.hero.compact-hero .clock{padding:5px 8px;border-radius:9px;gap:5px}
+.appointment-peek{margin-top:10px}
+.appointment-shortcut{width:100%;display:flex;align-items:center;gap:10px;text-align:left;min-height:48px;padding:8px 12px;border:1px solid #a5d6d2;border-radius:13px;color:#134e4a;background:#e5f6f4;font:inherit;cursor:pointer}
+.appointment-shortcut strong,.appointment-shortcut small{display:block}
+.appointment-shortcut small{margin-top:2px;color:#296460;overflow-wrap:anywhere}
+.appointment-arrow{margin-left:auto;font-size:1.45rem;line-height:1}
+.appointment-list{list-style:none;margin:0;padding:0;display:grid;gap:9px}
+.appointment-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;padding:12px 14px;border-left:3px solid #3b8d86;overflow-wrap:anywhere}
+.appointment-row h3{margin:5px 0 3px;font-size:1.04rem}
+.appointment-row p{margin:0;font-size:.88rem}
+.appointment-type{display:inline-block;padding:2px 7px;border-radius:6px;background:#e5f6f4;color:#134e4a;font-size:.72rem;font-weight:750}
+.appointment-type[data-kind="pt"]{color:#194b83;background:#eaf2ff}
+.appointment-type[data-kind="ot"]{color:#643986;background:#f5edff}
+.appointment-actions{display:flex;flex-wrap:wrap;gap:5px}
+.appointment-actions .button{padding-inline:9px}
+[data-route="appointments"]:not([hidden]){color:#135853}
+[data-route="appointments"][aria-current="page"]{color:#134e4a!important;background:#e0f3ef!important}
+@media(max-width:480px){
+ #mobile-nav [data-route="appointments"]:not([hidden]){gap:4px;padding-inline:5px;font-size:.76rem}
+ #mobile-nav [data-route="appointments"]:not([hidden]) .icon{width:1rem;height:1rem}
+ .appointment-row{grid-template-columns:minmax(0,1fr)}
+}
+
+.nurse-medication-heading{margin-top:16px}
+.nurse-medication-heading:has(.schedule-portrait){display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 12px}
+.nurse-medication-heading:has(.schedule-portrait)>.hero-inline{grid-column:1;grid-row:2}
+.schedule-portrait{grid-column:2;grid-row:1 / 3;align-self:end;margin:0 4px 1px 0;display:grid;place-items:center;width:clamp(56px,16vw,82px);aspect-ratio:1}
+.schedule-portrait .nurse-portrait{width:100%;height:100%;object-fit:cover;border-radius:15px;border:2px solid white;box-shadow:0 3px 12px #24144429}
+@media(max-width:500px){
+ .nurse-medication-heading:has(.schedule-portrait)>.hero-inline{gap:6px}
+ .nurse-medication-heading:has(.schedule-portrait)>.hero-inline>.button{font-size:.78rem;padding:7px 8px;gap:5px;text-align:left}
+ .nurse-medication-heading:has(.schedule-portrait)>.hero-inline>.button .icon{width:1rem;height:1rem}
+}

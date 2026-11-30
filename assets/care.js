@@ -33,7 +33,7 @@ if(themePicker){
  });
 }
 const state = {
-  token:null, member:null, staffPinAdmin:false, messagesEnabled:false, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, calendarDay:"", calendarLoading:false, teamRead:0, route:"today",
+  token:null, member:null, nurseCartoon:null, appointmentsEnabled:false, appointments:[], appointmentStatus:"idle", appointmentRead:0, appointmentMore:false, staffPinAdmin:false, messagesEnabled:false, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, calendarDay:"", calendarLoading:false, teamRead:0, route:"today",
   load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteMedName:"", noteMedAmount:"", noteMedOpen:false, noteWhen:null, noteRetry:null, notePhotos:[], noteChoosing:false, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
 };
 const tz = "Asia/Bangkok";
@@ -89,6 +89,7 @@ async function api(action,{method="GET",data,token=state.token,date,name,id}={})
  return json;
 }
 function signout(message="") {
+ state.nurseCartoon=null;state.appointmentsEnabled=false;state.appointments=[];state.appointmentStatus="idle";state.appointmentMore=false;state.appointmentRead++;
  if(loginParent&&!loginForm.parentNode)loginParent.append(loginForm);
  clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
  state.version++;state.read++;state.messagesEnabled=false;pendingMessageAcks.clear();lastPreviewKey=null;messageRead++;messagesPanel=null;const preview=$("message-peek");if(preview){preview.hidden=true;preview.replaceChildren();}state.token=null;state.member=null;state.staffPinAdmin=false;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.calendarDay="";state.calendarLoading=false;state.teamRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
@@ -126,6 +127,7 @@ function shell(){
  $("app-shell").classList.toggle("signed",ready);$("app-shell").classList.toggle("collapsed",state.collapsed);
  for(const id of ["sidebar","toggle-nav","session-nav","mobile-nav","workspace"])$(id).hidden=!ready;
  $("signin").hidden=ready;
+ for(const n of document.querySelectorAll('[data-route="appointments"]'))n.hidden=!state.appointmentsEnabled||state.member?.role!=="nurse";
  const header=$("session-nav");header.replaceChildren();
  if(ready){
   const b=button("", "logout","icon-button",()=>signout());
@@ -137,11 +139,12 @@ function shell(){
  toggle.setAttribute("aria-expanded",String(!state.collapsed));toggle.setAttribute("aria-label",state.collapsed?"Show menu":"Hide menu");toggle.title=state.collapsed?"Show menu":"Hide menu";
 }
 function route(to){
- if(!state.member||(!["today","records","progress"].includes(to)&&!(state.scheduleAdmin&&["notes","calendar","team"].includes(to))&&!(state.messagesEnabled&&to==="messages")))return;
+ if(!state.member||(!["today","records","progress"].includes(to)&&!(state.scheduleAdmin&&["notes","calendar","team"].includes(to))&&!(state.messagesEnabled&&to==="messages")&&!(state.appointmentsEnabled&&to==="appointments")))return;
  if(to!==state.route){messagesPanel=null;const peek=$("message-peek");if(peek){peek.hidden=true;peek.replaceChildren();}}
  state.route=to;render();
  if(to==="notes"||to==="progress")void loadNotes();
  if(to==="calendar")void loadCalendar();
+ if(to==="appointments"||to==="today")void loadAppointments();
  if(to==="team")void loadDirectory();
  if(to==="today"&&state.messagesEnabled)void loadMessages();
  window.scrollTo(0,0);
@@ -200,10 +203,10 @@ function empty(title,detail,ic="pill"){return el("div","card empty",tile(ic,"cor
 function status(given,text=""){
  return el("span","status "+(given?"given":"unrecorded"),given?icon("check"):null,text||(given?"Recorded":"Not recorded"));
 }
-function hero(title,description){
+function hero(title,description,compact=false){
  const t=el("strong","","");
  t.dataset.liveClock="true";
- return el("div","hero",el("div","",el("span","eyebrow",state.scheduleAdmin?"ICARE · PRIVATE WORKSPACE":"ICARE · TEST WORKSPACE"),el("h1","",title),el("p","",description)),
+ return el("div",compact?"hero compact-hero":"hero",el("div","",compact?null:el("span","eyebrow",document.body.hasAttribute("data-private-workspace")?"ICARE · PRIVATE WORKSPACE":"ICARE · TEST WORKSPACE"),el("h1","",title),el("p","",description)),
    el("div","clock",icon("clock"),el("div","",el("small","","Bangkok time"),t)));
 }
 function syncClock(){
@@ -213,7 +216,7 @@ function syncClock(){
  }
 }
 function refreshButton(){
- return button("Refresh","refresh","button",()=>{say();void loadCare();});
+ return button("Refresh","refresh","button",()=>{say();void loadCare();if(state.route==="today")void loadAppointments();});
 }
 function dayProgress(){
  const total=state.slots.length;
@@ -277,6 +280,7 @@ function render(){
  }
  const root=$("workspace");
  if(["calendar","team"].includes(state.route)&&state.scheduleAdmin)return;
+ if(state.route==="appointments"&&state.appointmentsEnabled){renderAppointments(root);return;}
  if(state.route==="messages"&&state.messagesEnabled){renderMessages(root);return;}
  if(state.route==="notes"&&state.scheduleAdmin){renderNotes(root);return;}
  if(state.route==="progress"){
@@ -289,17 +293,21 @@ function render(){
   syncClock();return;
  }
  const today=state.route==="today";
- const head=hero(today?"Today":"Records",today?showDate(state.day||now().day):"Medication administration history");
- const caption=el("div","",el("h2","",today?"Medication schedule":"Administration log"),
-  today?el("small","","Use “Given at” only if all items were given at that time. Otherwise, tap “Log different time.” Not recorded does not mean not given."):null);
+ const head=hero(today?"Today":"Records",today?showDate(state.day||now().day):"Medication administration history",today);
+ const caption=el("div","",el("h2","",today?"Medication schedule":"Administration log"));
  const actions=el("div","hero-inline",refreshButton());
  if(today)actions.append(button("View today’s progress","history","button",()=>route("progress")));
  if(today&&state.scheduleAdmin)actions.prepend(button("Add note","plus","button primary",()=>route("notes")));
  if(today&&state.load==="ready"&&state.scheduleAdmin)
   actions.append(button("Manage schedule","calendar","button",showScheduleSettings));
  if(!today&&state.load==="ready")actions.prepend(button("Log past dose","plus","button primary",()=>openRecord()));
- const section=el("div","section-head",caption,actions);
- root.replaceChildren(head,section);
+ const nurseToday=today&&state.member.role==="nurse";
+ const section=el("div",nurseToday?"section-head nurse-medication-heading":"section-head",caption,actions);
+ if(nurseToday&&state.nurseCartoon)section.append(nurseSchedulePortrait());
+ root.replaceChildren(head);
+ if(today&&state.member.role==="nurse"&&state.appointmentsEnabled)root.append(el("div","appointment-peek"));
+ root.append(section);
+ renderAppointmentPeek();
  if(state.load==="loading"){root.append(empty("Loading care workspace","Retrieving the schedule and records.","clock"));syncClock();return;}
  if(state.load!=="ready"){root.append(empty("Care information couldn’t load","No new record can be made until the schedule and history load. "+emptyMessage,"shield"));syncClock();return;}
  if(today){
@@ -532,6 +540,118 @@ function dayOffset(day,amount){
  return new Date(Date.parse(day+"T00:00:00Z")+amount*86400000).toISOString().slice(0,10);
 }
 const planTypes={nurse:"Nurse",pt:"Physical therapy",ot:"Occupational therapy",appointment:"Appointment"};
+function nurseSchedulePortrait(){
+ return el("span","schedule-portrait",portraitImage(state.member.name,state.nurseCartoon));
+}
+async function loadNurseCartoon(){
+ if(!state.appointmentsEnabled||state.member?.role!=="nurse")return;
+ const v=state.version;
+ try{
+  const {jpeg}=await api("nurse-cartoon");
+  if(v!==state.version||typeof jpeg!=="string"||jpeg.length>24000||!/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(jpeg))return;
+  state.nurseCartoon=jpeg;
+  const heading=$("workspace").querySelector(".nurse-medication-heading");
+  if(heading&&!heading.querySelector(".schedule-portrait"))heading.append(nurseSchedulePortrait());
+ }catch{/* An optional portrait must not block sign-in. */}
+}
+function appointmentWhen(a){
+ return showDate(a.day)+" · "+(hm(a.starts)?hm(a.starts)+(hm(a.ends)?"–"+hm(a.ends):""):"Time not set");
+}
+function renderAppointmentPeek(){
+ const target=$("workspace").querySelector(".appointment-peek");
+ if(!target)return;
+ const a=state.appointmentStatus==="ready"?state.appointments[0]:null;
+ const detail=a?appointmentWhen(a)+" · "+a.label:
+  state.appointmentStatus==="ready"?"Nothing upcoming is listed":
+  state.appointmentStatus==="error"?"Open to try again":"Checking the calendar…";
+ const b=button("",null,"appointment-shortcut",()=>route("appointments"));
+ b.append(icon("calendar"),el("span","",el("strong","","Upcoming appointments"),el("small","",detail)),el("span","appointment-arrow","›"));
+ b.lastChild.setAttribute("aria-hidden","true");target.replaceChildren(b);
+}
+async function loadAppointments(){
+ if(!state.appointmentsEnabled||!state.member)return;
+ const v=state.version,r=++state.appointmentRead;
+ const update=()=>{
+  if(state.route==="appointments")render();
+  else if(state.route==="today")renderAppointmentPeek();
+ };
+ state.appointmentStatus="loading";update();
+ try{
+  const data=await api("appointments");
+  if(v!==state.version||r!==state.appointmentRead)return;
+  state.appointments=dataShape(data,"events");state.appointmentMore=data.more===true;state.appointmentStatus="ready";
+ }catch(error){
+  if(v!==state.version||r!==state.appointmentRead)return;
+  if(error.status===401){signout("Your session expired. Sign in again.");return;}
+  state.appointments=[];state.appointmentMore=false;state.appointmentStatus="error";
+ }
+ update();
+}
+function renderAppointments(root){
+ const actions=el("div","hero-inline",button("Refresh","refresh","button",()=>void loadAppointments()));
+ if(state.appointmentStatus==="ready")actions.prepend(button("Add appointment","plus","button primary",()=>appointmentEditor()));
+ if(state.scheduleAdmin)actions.append(button("Back to calendar","calendar","button",()=>route("calendar")));
+ const title=el("div","section-head",el("h2","","Upcoming appointments"),actions);
+ root.replaceChildren(hero("Appointments","Dates and times are in Bangkok time",true),title);
+ if(state.appointmentStatus!=="ready"){
+  root.append(state.appointmentStatus==="error"?empty("Appointments couldn’t load","Tap Refresh to try again.","calendar"):
+   empty("Checking the calendar","Loading upcoming appointments.","calendar"));
+ }else if(!state.appointments.length){
+  root.append(empty("No upcoming appointments listed","New appointments will appear here.","calendar"));
+ }else{
+  const list=el("ul","appointment-list");
+  for(const a of state.appointments){
+   const type=planTypes[a.kind]||"Appointment";
+   const controls=a.editable===true?el("div","appointment-actions",
+    button("Edit","pencil","button",()=>appointmentEditor(a)),button("Delete","trash","button",()=>appointmentEditor(a,true))):null;
+   const chip=el("span","appointment-type",type);chip.dataset.kind=a.kind;
+   list.append(el("li","card appointment-row",el("div","",chip,el("h3","",a.label),el("p","muted",appointmentWhen(a))),controls));
+  }
+  root.append(list);
+  if(state.appointmentMore)root.append(el("p","muted","Showing the next 60 appointments."));
+ }
+ syncClock();
+}
+function appointmentEditor(a,cancel=false){
+ const d=$("record-dialog"),v=state.version;
+ if(d.open||!state.appointmentsEnabled||state.route!=="appointments"||(a&&a.editable!==true))return;
+ const name=input("text","appointment-title",a?.label||"");name.required=true;name.maxLength=120;
+ const date=input("date","appointment-date",a?.day||now().day);date.min=now().day;date.required=true;
+ const time=input("time","appointment-time",hm(a?.starts));time.required=true;
+ const end=input("time","appointment-end",hm(a?.ends));
+ const kind=el("select","");kind.id="appointment-kind";
+ for(const k of ["appointment","pt","ot"]){const o=el("option","",planTypes[k]);o.value=k;kind.append(o);}
+ kind.value=a?.kind||"appointment";
+ const error=el("p","error");error.setAttribute("role","alert");error.hidden=true;
+ const submit=el("button","button primary",cancel?"Delete appointment":"Save appointment");submit.type="submit";
+ const close=button(cancel?"Keep appointment":"Cancel",null,"button",()=>d.close());
+ const form=el("form","",el("h2","",cancel?"Delete this appointment?":a?"Edit appointment":"Add appointment"));
+ if(cancel)form.append(el("p","",a.label+" · "+appointmentWhen(a)),el("p","muted","It will no longer appear on the care team’s calendar."));
+ else form.append(label("Appointment title","calendar",name),label("Type","calendar",kind),
+  label("Date (Bangkok)","calendar",date),el("div","fields",label("Start time","clock",time),label("End time (optional)","clock",end)));
+ form.append(error,el("div","actions",close,submit));d.replaceChildren(form);
+ form.addEventListener("submit",async e=>{
+  e.preventDefault();if(submit.disabled)return;error.hidden=true;
+  if(!cancel&&end.value&&end.value<=time.value){error.textContent="End time must be after the start time.";error.hidden=false;return;}
+  const data={operation:cancel?"cancel":a?"edit":"add",...(a?{id:a.id,revision:a.revision}:{}),
+   ...(cancel?{}:{label:name.value,kind:kind.value,day:date.value,starts:time.value,ends:end.value||null})};
+  submit.disabled=true;close.disabled=true;
+  try{
+   await api("save-appointment",{method:"POST",data});
+   if(v!==state.version)return;
+   if(d.open)d.close();say(cancel?"Appointment deleted from the calendar.":"Appointment saved.");
+   await loadAppointments();
+  }catch(ex){
+   if(v!==state.version)return;
+   if(ex.status===401){signout("Your session expired. Sign in again.");return;}
+   error.textContent=ex.code==="appointment_duplicate"?"An appointment with those details already exists.":
+    ex.status===409?"This appointment changed or you don’t have permission. Close this window and refresh.":
+    ex.status===400?"Enter a title, a valid Bangkok date and time, and an optional end time after the start.":"Couldn’t confirm this change. Refresh the appointment list before trying again.";
+   error.hidden=false;
+  }finally{submit.disabled=false;close.disabled=false;}
+ });
+ d.showModal();(cancel?close:name).focus();
+}
 function portraitImage(name,jpeg){
  const initials=name.trim().split(/\s+/).slice(0,2).map(w=>Array.from(w)[0]||"").join("").toLocaleUpperCase();
  if(jpeg&&/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(jpeg)&&jpeg.length<=24000){
@@ -647,6 +767,7 @@ async function loadCalendar(month){
   tomorrowBox.replaceChildren(el("p","eyebrow","","TOMORROW"),el("h2","","Who’s coming"),
    el("p","muted",showDate(data.tomorrow)),
    planRows(next,"No nurse or appointment listed."),
+   ...(state.appointmentsEnabled?[button("Manage appointments","calendar","button",()=>route("appointments"))]:[]),
    el("p","muted plan-only","Planned schedule only. Check-ins and alerts aren’t active."));
   const start=new Date(show+"T00:00:00Z"), labelMonth=new Intl.DateTimeFormat("en-GB",{month:"long",year:"numeric",timeZone:"UTC"});
   const nextMonth=delta=>new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+delta,1)).toISOString().slice(0,10);
@@ -1470,11 +1591,11 @@ loginForm.addEventListener("submit",async e=>{
   const session=await api("session",{token:auth.accessToken});
   if(v!==state.version)return;
   if(!session.member?.id||!session.member?.name||!["papa","nurse"].includes(session.member.role))throw new ApiError(403);
-  state.token=auth.accessToken;state.member=session.member;state.staffPinAdmin=session.staffPinAdmin===true&&session.member.role==="papa";state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.amendmentsEnabled=session.amendmentsEnabled===true&&session.member.role==="papa";state.messagesEnabled=session.messagesEnabled===true;state.route="today";
+  state.token=auth.accessToken;state.member=session.member;state.staffPinAdmin=session.staffPinAdmin===true&&session.member.role==="papa";state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.amendmentsEnabled=session.amendmentsEnabled===true&&session.member.role==="papa";state.messagesEnabled=session.messagesEnabled===true;state.appointmentsEnabled=session.appointmentsEnabled===true;state.route="today";
   // Removing the successful form lets the browser offer to save the PIN.
   // The app itself never stores it. The same cleared form returns at sign-out.
   loginForm.remove?.();name.value="";say(session.member.role==="nurse"&&auth.arrivalUpdated===false?
-   "You’re signed in. The sign-in message couldn’t be confirmed; let Papa know directly.":"");shell();void loadCare();if(state.messagesEnabled)void loadMessages();
+   "You’re signed in. The sign-in message couldn’t be confirmed; let Papa know directly.":"");shell();void loadCare();void loadAppointments();void loadNurseCartoon();if(state.messagesEnabled)void loadMessages();
  }catch(ex){
   if(v!==state.version)return;
   err.textContent=ex.code==="pick_nurse"?"Select your nurse name.":ex.code==="invalid_nurse_pin"?"Enter the nurse’s six-digit PIN, not Papa’s PIN.":ex.code==="staff_not_enabled"?"Therapist sign-in is not enabled yet.":ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
@@ -1496,6 +1617,7 @@ document.addEventListener("visibilitychange",()=>{
  if(state.member&&document.visibilityState==="visible"){
   if(state.route==="calendar"&&!state.calendarLoading&&!$("record-dialog").open&&state.calendarDay!==now().day)void loadCalendar();
   void loadCare();
+  if(["today","appointments"].includes(state.route))void loadAppointments();
   if(state.messagesEnabled&&["messages","today"].includes(state.route))void loadMessages();
  }
 });

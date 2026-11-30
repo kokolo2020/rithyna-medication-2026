@@ -16,8 +16,9 @@ const jsVersion=await version("assets/care.js"),cssVersion=await version("assets
 for(const name of assets){
   let content=await readFile(new URL(name,root),"utf8");
   if(name==="index.html" && process.env.ICARE_BUILD_LIVE==="true")content=content
+    .replace("<body>","<body data-private-workspace>")
     .replace("iCare · Sign-in test","iCare · Private care workspace")
-    .replace("v17 · Test workspace","v17 · Private workspace")
+    .replace("v18 · Test workspace","v18 · Private workspace")
     .replace("Test workspace only. Use your test name and PIN. Do not enter real care information.","Sign in with your private name and PIN. Automatic reminders are not enabled.");
   if(name==="index.html" && process.env.ICARE_BUILD_LIVE==="true")
     content=content.replace('id="staff-role-field" hidden','id="staff-role-field"')

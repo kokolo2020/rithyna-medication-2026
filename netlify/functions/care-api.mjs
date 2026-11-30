@@ -3,7 +3,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
-  ["message-box","GET"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
+  ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["message-box","GET"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
@@ -209,6 +209,7 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       if (action === "session") return respond(200, {member:actor,...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),
         ...(amendmentsEnabled&&lookup.scheduleAdmin?{amendmentsEnabled:true}:{}),
         ...(staffEnabled&&lookup.scheduleAdmin?{staffPinAdmin:true}:{}),
+        ...(liveOwner&&(lookup.scheduleAdmin||(staffEnabled&&actor.role==="nurse"))?{appointmentsEnabled:true}:{}),
         ...(staffEnabled&&liveOwner&&(lookup.scheduleAdmin||actor.role==="nurse")?{messagesEnabled:true}:{})});
       if(["message-box","send-message","respond-message","dismiss-message","therapist-link"].includes(action)){
         if(!staffEnabled||!liveOwner||(!lookup.scheduleAdmin&&actor.role!=="nurse"))return forbidden();
@@ -345,6 +346,58 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         if(r.status===401)return unauthenticated();
         return r.ok&&Array.isArray(r.data)?respond(200,{jpeg:r.data[0]?.jpeg??null}):unavailable();
       }
+      if(action==="nurse-cartoon"){
+        if(!liveOwner||!staffEnabled||actor.role!=="nurse")return forbidden();
+        const result=await upstream("/rest/v1/care_nurse_cartoons?select=jpeg&limit=1",{token});
+        if(result.status===401)return unauthenticated();
+        if(!result.ok||!Array.isArray(result.data))return unavailable();
+        return respond(200,{jpeg:result.data[0]?.jpeg??null});
+      }
+      if(action==="appointments"||action==="save-appointment"){
+        if(!liveOwner||(!lookup.scheduleAdmin&&(!staffEnabled||actor.role!=="nurse")))return forbidden();
+        const base="/rest/v1/care_calendar_plans";
+        const instant=new Date(clock());
+        const day=bangkokDay(instant);
+        const time=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Bangkok",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(instant);
+        const allowedKinds=["appointment","pt","ot"];
+        const select="id,day,kind,label,starts,ends,created_by,revision";
+        if(action==="appointments"){
+          const q=new URLSearchParams({select,day:"gte."+day,kind:"in.(appointment,pt,ot)",cancelled_at:"is.null",order:"day.asc,starts.asc.nullslast,id.asc",limit:"61"});
+          q.set("or","(day.gt."+day+",and(day.eq."+day+",or(starts.is.null,ends.gte."+time+",and(ends.is.null,starts.gte."+time+"))))");
+          const r=await upstream(base+"?"+q,{token});
+          if(r.status===401)return unauthenticated();
+          if(r.status===403)return forbidden();
+          if(!r.ok||!Array.isArray(r.data)||r.data.some(z=>!z||!UUID.test(z.id)||!allowedKinds.includes(z.kind)||!realDate(z.day)||z.day<day||typeof z.label!=="string"||!Number.isInteger(z.revision)||z.revision<1))return unavailable();
+          const events=r.data.slice(0,60).map(z=>({id:z.id,day:z.day,kind:z.kind,label:z.label,starts:z.starts?.slice(0,5)??null,ends:z.ends?.slice(0,5)??null,
+            revision:z.revision,editable:lookup.scheduleAdmin||z.created_by===actor.id}));
+          return respond(200,{events,more:r.data.length>60});
+        }
+        const b=await readBody(request), operation=b?.operation;
+        if(!["add","edit","cancel"].includes(operation))return bodyInvalid("Choose an appointment action.");
+        const adding=operation==="add", cancelling=operation==="cancel";
+        if(!adding&&(typeof b.id!=="string"||!UUID.test(b.id)||!Number.isInteger(b.revision)||b.revision<1||b.revision>=2147483647))
+          return bodyInvalid("Select an upcoming appointment.");
+        if(!cancelling&&(!allowedKinds.includes(b.kind)||typeof b.label!=="string"||!b.label.trim()||Array.from(b.label.trim()).length>120||
+          !realDate(b.day)||b.day<day||b.day>"2099-12-31"||typeof b.starts!=="string"||!TIME.test(b.starts)||
+          (b.day===day&&(b.ends||b.starts)<time)||
+          (b.ends!==null&&(typeof b.ends!=="string"||!TIME.test(b.ends)||b.ends<=b.starts))))
+          return bodyInvalid("Enter a title, Bangkok date and time, and an end time after the start if provided.");
+        const q=new URLSearchParams({select:"id"});
+        if(!adding){
+          q.set("id","eq."+b.id);q.set("revision","eq."+b.revision);q.set("kind","in.(appointment,pt,ot)");q.set("cancelled_at","is.null");q.set("day","gte."+day);
+          if(!lookup.scheduleAdmin)q.set("created_by","eq."+actor.id);
+        }
+        const fields=cancelling?{cancelled_at:new Date(clock()).toISOString()}:
+          {label:b.label.trim(),kind:b.kind,day:b.day,starts:b.starts,ends:b.ends};
+        if(!adding)fields.revision=b.revision+1;
+        const r=await upstream(base+"?"+q,{token,body:fields,verb:adding?"POST":"PATCH",prefer:"return=representation"});
+        if(r.status===401)return unauthenticated();
+        if(r.status===403)return forbidden();
+        if(r.data?.code==="23505")return fail(409,"An appointment with those details already exists.","appointment_duplicate");
+        if(!r.ok||!Array.isArray(r.data)||r.data.length>1)return unavailable();
+        if(!r.data.length)return fail(409,"This appointment changed or you don’t have permission. Refresh and try again.","appointment_conflict");
+        return respond(adding?201:200,{saved:true});
+      }
       if(action==="calendar"){
         if(!liveOwner||!lookup.scheduleAdmin)return forbidden();
         const month=url.searchParams.get("date");
@@ -353,10 +406,10 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         const end=new Date(month+"T00:00:00Z");end.setUTCMonth(end.getUTCMonth()+1);
         const tomorrow=bangkokDay(new Date(clock()+86400000));
         const fields="day,kind,label,starts,ends";
-        const criteria="select="+fields+"&day=gte."+month+"&day=lt."+end.toISOString().slice(0,10)+"&order=day.asc,starts.asc.nullslast,id.asc&limit=150";
+        const criteria="select="+fields+"&day=gte."+month+"&day=lt."+end.toISOString().slice(0,10)+"&cancelled_at=is.null&order=day.asc,starts.asc.nullslast,id.asc&limit=150";
         const [rows,next]=await Promise.all([
           upstream("/rest/v1/care_calendar_plans?"+criteria,{token}),
-          upstream("/rest/v1/care_calendar_plans?select="+fields+"&day=eq."+tomorrow+"&order=starts.asc.nullslast,id.asc&limit=24",{token})
+          upstream("/rest/v1/care_calendar_plans?select="+fields+"&day=eq."+tomorrow+"&cancelled_at=is.null&order=starts.asc.nullslast,id.asc&limit=24",{token})
         ]);
         if(!rows.ok||!next.ok||!Array.isArray(rows.data)||!Array.isArray(next.data))return unavailable();
         const clean=z=>({day:z.day,kind:z.kind,label:z.label,starts:z.starts?.slice(0,5)??null,ends:z.ends?.slice(0,5)??null});
