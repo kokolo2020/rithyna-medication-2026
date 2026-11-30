@@ -1048,6 +1048,12 @@ function openRecord(initialSlot){
  }else{setChoices();void loadSlots();schedDate.focus();}
 }
 const loginForm=$("login-form"),loginParent=loginForm.parentNode;
+$("staff-role")?.addEventListener("change",()=>{
+ const pwd=$("password"),nurse=$("staff-role").value==="nurse";
+ pwd.value="";pwd.placeholder=nurse?"6-digit nurse PIN":"";
+ pwd.autocomplete=nurse?"off":"current-password";
+ $("login-error").hidden=true;
+});
 loginForm.addEventListener("submit",async e=>{
  e.preventDefault();
  const err=$("login-error"),submit=$("login-submit"),pwd=$("password"),name=$("email");
@@ -1055,8 +1061,11 @@ loginForm.addEventListener("submit",async e=>{
  const v=++state.version;
  err.hidden=true;submit.disabled=true;submit.textContent="Signing in…";
  const role=$("staff-role")?.value||"papa";
- const request={name:name.value.trim(),password:pwd.value,...(role!=="papa"?{role}:{})};
+ const password=role==="nurse"?pwd.value.normalize("NFKC").trim():pwd.value;
+ const typedName=role==="nurse"?name.value.normalize("NFKC").trim():name.value.trim();
+ const request={name:typedName,password,...(role!=="papa"?{role}:{})};
  try{
+  if(role==="nurse"&&!/^\d{6}$/.test(password))throw new ApiError(400,"invalid_nurse_pin");
   const auth=await api("login",{method:"POST",data:request,token:null});
   request.password="";
   if(v!==state.version)return;
@@ -1071,7 +1080,7 @@ loginForm.addEventListener("submit",async e=>{
    "You’re signed in. The sign-in message couldn’t be confirmed; let Papa know directly.":"");shell();void loadCare();
  }catch(ex){
   if(v!==state.version)return;
-  err.textContent=ex.code==="staff_not_enabled"?"Therapist sign-in is not enabled yet.":ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
+  err.textContent=ex.code==="invalid_nurse_pin"?"Enter the nurse’s six-digit PIN, not Papa’s PIN.":ex.code==="staff_not_enabled"?"Therapist sign-in is not enabled yet.":ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
   err.hidden=false;
  }finally{
   request.password="";pwd.value="";submit.disabled=false;submit.textContent="Sign in";

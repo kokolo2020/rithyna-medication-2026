@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, readdir } from 'node:fs/promises';
 const root = new URL('../', import.meta.url);
 const output = new URL('public/', root);
@@ -10,6 +11,8 @@ for (const [folder, allowed] of [['',new Set(['assets','index.html'])],['assets/
     }
   }
 }
+const version=async path=>createHash("sha256").update(await readFile(new URL(path,root))).digest("hex").slice(0,12);
+const jsVersion=await version("assets/care.js"),cssVersion=await version("assets/care.css");
 for(const name of assets){
   let content=await readFile(new URL(name,root),"utf8");
   if(name==="index.html" && process.env.ICARE_BUILD_LIVE==="true")content=content
@@ -19,6 +22,9 @@ for(const name of assets){
   if(name==="index.html" && process.env.ICARE_BUILD_LIVE==="true")
     content=content.replace('id="staff-role-field" hidden','id="staff-role-field"')
       .replace("Sign in with your private name and PIN. Automatic reminders are not enabled.","Select your role and enter your private name and PIN. Therapist sign-in and automatic reminders aren’t enabled yet.");
+  if(name==="index.html")content=content
+   .replace("./assets/care.js","./assets/care.js?v="+jsVersion)
+   .replace("./assets/care.css","./assets/care.css?v="+cssVersion);
   await writeFile(new URL(name,output),content);
 }
 console.log('Static assets prepared. Server code, schema and tests are not in public output.');
