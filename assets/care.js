@@ -2,7 +2,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const state = {
-  token:null, member:null, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, route:"today",
+  token:null, member:null, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, teamRead:0, route:"today",
   load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteMedName:"", noteMedAmount:"", noteMedOpen:false, noteWhen:null, noteRetry:null, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
 };
 const tz = "Asia/Bangkok";
@@ -60,7 +60,7 @@ async function api(action,{method="GET",data,token=state.token,date}={}) {
 function signout(message="") {
  if(loginParent&&!loginForm.parentNode)loginParent.append(loginForm);
  clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
- state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
+ state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.teamRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
  if($("record-dialog").open)$("record-dialog").close();
  $("record-dialog").replaceChildren();$("workspace").replaceChildren();$("password").value="";
  $("login-error").textContent="";$("login-error").hidden=true;
@@ -68,7 +68,7 @@ function signout(message="") {
 }
 function shell(){
  const ready=!!state.member;
- for(const routeName of ["notes","calendar"])
+ for(const routeName of ["notes","calendar","team"])
   for(const n of document.querySelectorAll('[data-route="'+routeName+'"]'))n.hidden=!state.scheduleAdmin;
  $("app-shell").classList.toggle("signed",ready);$("app-shell").classList.toggle("collapsed",state.collapsed);
  for(const id of ["sidebar","toggle-nav","session-nav","mobile-nav","workspace"])$(id).hidden=!ready;
@@ -82,7 +82,7 @@ function shell(){
  const toggle=$("toggle-nav");
  toggle.setAttribute("aria-expanded",String(!state.collapsed));toggle.setAttribute("aria-label",state.collapsed?"Show menu":"Hide menu");toggle.title=state.collapsed?"Show menu":"Hide menu";
 }
-function route(to){if(!state.member||(!["today","records","progress"].includes(to)&&!(state.scheduleAdmin&&["notes","calendar"].includes(to))))return;state.route=to;render();if(to==="notes"||to==="progress")void loadNotes();if(to==="calendar")void loadCalendar();window.scrollTo(0,0);}
+function route(to){if(!state.member||(!["today","records","progress"].includes(to)&&!(state.scheduleAdmin&&["notes","calendar","team"].includes(to))))return;state.route=to;render();if(to==="notes"||to==="progress")void loadNotes();if(to==="calendar")void loadCalendar();if(to==="team")void loadDirectory();window.scrollTo(0,0);}
 function dataShape(data,key){if(!Array.isArray(data?.[key]))throw new ApiError(502,"invalid_response");return data[key];}
 async function loadCare({silent=false}={}){
  if(!state.member)return false;
@@ -213,7 +213,7 @@ function render(){
   if(n.dataset.route===state.route||(state.route==="progress"&&n.dataset.route==="today"))n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");
  }
  const root=$("workspace");
- if(state.route==="calendar"&&state.scheduleAdmin)return;
+ if(["calendar","team"].includes(state.route)&&state.scheduleAdmin)return;
  if(state.route==="notes"&&state.scheduleAdmin){renderNotes(root);return;}
  if(state.route==="progress"){
   root.replaceChildren(hero("Today’s progress",showDate(state.day||now().day)),
@@ -479,6 +479,86 @@ async function loadCalendar(month){
    button("Retry","refresh","button",()=>void loadCalendar(show)));
   gridCard.hidden=true;
  }
+}
+const teamRoles={nurse:"Nurses",pt:"Physical therapists",ot:"Occupational therapists"};
+async function loadDirectory(){
+ if(!state.scheduleAdmin||state.route!=="team")return;
+ const root=$("workspace"),v=state.version,r=++state.teamRead;
+ const current=()=>v===state.version&&r===state.teamRead&&state.route==="team";
+ const list=el("section","entries",el("p","muted","Loading the care team…"));
+ root.replaceChildren(hero("Care Team","Private directory"),list);
+ syncClock();
+ try{
+  const people=dataShape(await api("directory"),"people");
+  if(!current())return;
+  const sectionFor=(kind,heading,rows)=>{
+   const group=el("section","card care-plan-card",el("div","section-head",el("h2","",heading),
+    button("Add","plus","button",()=>openDirectoryEditor("add",null,kind))));
+   const entries=el("ul","care-plan-rows");group.append(entries);
+   if(!rows.length)entries.append(el("li","",el("span","muted","No one added yet.")));
+   for(const person of rows){
+    const edit=button("","pencil","icon-button",()=>openDirectoryEditor("edit",person));
+    const remove=button("","trash","icon-button",()=>openDirectoryEditor("archive",person));
+    edit.setAttribute("aria-label","Edit "+person.name);remove.setAttribute("aria-label","Remove "+person.name);
+    entries.append(el("li","",el("strong","",person.name),el("div","record-title-line",edit,remove)));
+   }
+   return group;
+  };
+  list.replaceChildren(el("p","muted","Adding someone here does not create a login, change shifts, or send alerts."),
+   ...Object.entries(teamRoles).map(([kind,heading])=>sectionFor(kind,heading,people.filter(x=>x.role===kind&&!x.archived))));
+  const old=people.filter(x=>x.archived);
+  if(old.length){
+   const archived=el("details","card care-plan-card",el("summary","","Removed listings ("+old.length+")"));
+   const items=el("ul","care-plan-rows");archived.append(items);
+   for(const person of old)items.append(el("li","",el("strong","",person.name),
+    button("Restore",null,"button",()=>openDirectoryEditor("restore",person))));
+   list.append(archived);
+  }
+ }catch(e){
+  if(!current())return;
+  if(e.status===401){signout("Your session expired. Sign in again.");return;}
+  list.replaceChildren(el("p","error","The care team could not load."),button("Retry","refresh","button",()=>void loadDirectory()));
+ }
+}
+function openDirectoryEditor(operation,person,kind){
+ const dialog=$("record-dialog");
+ if(dialog.open||!state.scheduleAdmin)return;
+ const edit=operation==="add"||operation==="edit",v=state.version;
+ const verb={add:"Add",edit:"Edit",archive:"Remove",restore:"Restore"}[operation];
+ const title=el("h2","",verb+" care team member");title.id="record-title";
+ const name=input("text","directory-name",person?.name||"");name.required=true;name.maxLength=80;
+ const role=el("select","");role.id="directory-role";
+ for(const [key,heading] of Object.entries(planTypes))if(key!=="appointment"){
+  const option=el("option","",heading);option.value=key;role.append(option);
+ }
+ role.value=person?.role||kind;
+ const message=el("p","error");message.setAttribute("role","alert");message.hidden=true;
+ const commit=el("button","button primary",edit?"Save":verb);commit.type="submit";
+ const close=button("Cancel",null,"button",()=>dialog.close());
+ const form=el("form","",title,edit?label("Name","person",name):el("p","",verb+" "+person.name+" in the directory?"),
+  edit?label("Role","person",role):null,el("p","muted","This does not change anyone’s login or scheduled shifts."),
+  message,el("div","actions",close,commit));
+ form.addEventListener("submit",async e=>{
+  e.preventDefault();if(commit.disabled)return;
+  commit.disabled=true;message.hidden=true;
+  try{
+   const data={operation,...(person?{id:person.id,revision:person.revision}:{}),...(edit?{name:name.value.trim(),role:role.value}:{})};
+   const result=await api("save-directory",{method:"POST",data});
+   if(v!==state.version||!result.person)return;
+   if(dialog.contains(form)&&dialog.open)dialog.close();
+   say("Care team updated.");void loadDirectory();
+  }catch(e){
+   if(v!==state.version)return;
+   if(e.status===401){signout("Your session expired. Sign in again.");return;}
+   message.hidden=false;
+   message.textContent=e.code==="duplicate_person"?"That name already exists in this role.":
+     e.code==="directory_conflict"?"The listing changed. Close this window and refresh the list.":
+     e.status===400?"Check the name and role.":"The save couldn’t be verified. Close this window and check the list before trying again.";
+   if(e.code==="duplicate_person"||e.status===400)commit.disabled=false;
+   else close.addEventListener("click",()=>void loadDirectory(),{once:true});
+  }
+ });
+ dialog.replaceChildren(form);dialog.showModal();if(edit)name.focus();
 }
 function amendmentAudit(row){
  if(!row.revision)return null;

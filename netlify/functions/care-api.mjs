@@ -4,7 +4,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
   ["login", "POST"], ["session", "GET"], ["schedule", "GET"],
-  ["history", "GET"], ["calendar","GET"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["add-note","POST"]
+  ["history", "GET"], ["calendar","GET"], ["directory","GET"], ["save-directory","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["add-note","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
 const bangkokDay = (instant) => {
@@ -108,13 +108,13 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
     const cfg = credentials(env);
     if (!cfg) return fail(503, "The new private workspace is not configured.", "not_configured");
 
-    const upstream = async (path, {token, body, prefer} = {}) => {
+    const upstream = async (path, {token, body, prefer, verb} = {}) => {
       const headers = {"apikey":cfg.key, "accept":"application/json"};
       if (token) headers.authorization = "Bearer " + token;
       if (prefer) headers.prefer=prefer;
       if (body !== undefined) headers["content-type"] = "application/json";
       const result = await transport(cfg.origin + path, {
-        method:body === undefined ? "GET" : "POST",
+        method:verb || (body === undefined ? "GET" : "POST"),
         headers, body:body === undefined ? undefined : JSON.stringify(body),
         redirect:"error", signal:AbortSignal.timeout(8500)
       });
@@ -163,6 +163,33 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
 
       if (action === "session") return respond(200, {member:actor,...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),
         ...(amendmentsEnabled&&lookup.scheduleAdmin?{amendmentsEnabled:true}:{})});
+      if(action==="directory"||action==="save-directory"){
+        if(!liveOwner||!lookup.scheduleAdmin)return forbidden();
+        const base="/rest/v1/care_directory?select=id,name,role,archived,revision";
+        const clean=x=>({id:x.id,name:x.name,role:x.role,archived:x.archived,revision:x.revision});
+        if(action==="directory"){
+          const result=await upstream(base+"&order=archived.asc,role.asc,name.asc,id.asc&limit=501",{token});
+          if(!result.ok||!Array.isArray(result.data)||result.data.length>500)return unavailable();
+          return respond(200,{people:result.data.map(clean)});
+        }
+        const {operation,id,revision,name,role}=await readBody(request)||{};
+        const adding=operation==="add", edited=adding||operation==="edit";
+        if(!["add","edit","archive","restore"].includes(operation)||
+           (!adding&&(typeof id!=="string"||!UUID.test(id)||!Number.isInteger(revision)||revision<0||revision>=2147483647))||
+           (edited&&(typeof name!=="string"||!name.trim()||Array.from(name.trim()).length>80||/[\x00-\x1f\x7f]/.test(name)||!["nurse","pt","ot"].includes(role))))
+          return bodyInvalid("Check the name and care role.");
+        const data=edited?{name:name.trim(),role}:{archived:operation==="archive"};
+        const match=adding?"":"&id=eq."+id+"&revision=eq."+revision+"&archived=eq."+(operation==="restore");
+        if(!adding)data.revision=revision+1;
+        const result=await upstream(base+match,{token,body:data,verb:adding?"POST":"PATCH",prefer:"return=representation"});
+        if(result.status===401)return unauthenticated();
+        if(result.status===403)return forbidden();
+        if(result.data?.code==="23505")return fail(409,"That name already exists in this role.","duplicate_person");
+        if(result.ok&&Array.isArray(result.data)&&result.data.length===0)
+          return fail(409,"This listing changed. Refresh before trying again.","directory_conflict");
+        if(!result.ok||!Array.isArray(result.data)||result.data.length!==1)return unavailable();
+        return respond(adding?201:200,{person:clean(result.data[0])});
+      }
       if(action==="calendar"){
         if(!liveOwner||!lookup.scheduleAdmin)return forbidden();
         const month=url.searchParams.get("date");
