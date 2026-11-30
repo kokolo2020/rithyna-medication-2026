@@ -1,14 +1,14 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <title>iCare · Therapy check-in test</title>
 <link rel="stylesheet" href="./assets/care.css">
 <script defer src="./assets/therapy.js"></script>
 </head><body>
-<main class="main">
- <div class="hero"><div><span class="eyebrow">ICARE · TEST WORKSPACE</span><h1>Therapy check-in</h1><p>Physical &amp; occupational therapy · Bangkok time</p></div></div>
+<main class="main therapy-main">
+ <div class="hero therapy-hero"><div><span class="eyebrow">ICARE · TEST WORKSPACE</span><h1>Therapy check-in</h1><p>Physical &amp; occupational therapy · Bangkok time</p></div></div>
  <p id="therapy-notice" class="notice" role="status" hidden></p>
  <form id="therapy-login" class="card login-card">
    <h2>Sign in</h2><p class="muted">Test accounts only. Do not enter real care information.</p>
@@ -19,7 +19,7 @@
    <button id="therapy-submit" class="button primary" type="submit">Sign in</button>
  </form>
  <section id="therapy-session" hidden>
-  <div class="section-head"><h2>Today’s appointments</h2><div class="actions">
+  <div class="section-head therapy-section"><h2>Today’s appointments</h2><div class="actions therapy-tools">
    <button id="therapy-refresh" class="button" type="button">Refresh</button>
    <button id="therapy-signout" class="button" type="button">Sign out</button>
   </div></div>

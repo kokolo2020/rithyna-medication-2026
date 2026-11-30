@@ -251,7 +251,7 @@ async function loadRoster(start=now().day.slice(0,7)+"-01"){
    const details=el("div","",el("strong","",showDate(day)));
    const shiftList=el("div","roster-shifts");
    details.append(shiftList);
-   const card=el("article","card entry roster-card",tile("calendar"),details);
+   const card=el("article","card entry roster-card"+(papa?"":" nurse-shift-card"),tile("calendar"),details);
    const editable=papa&&day>=today&&day<=limit;
    const draft=shifts.map(z=>({...z,editing:false}));
    const feedback=el("p","meta");feedback.setAttribute("aria-live","polite");
@@ -287,8 +287,9 @@ async function loadRoster(start=now().day.slice(0,7)+"-01"){
       }
       item.append(el("div","roster-fields",label("Nurse","calendar",choice),label("Start","clock",from),label("End","clock",through)));
      }else{
-      item.append(el("p","",""+z.start+"–"+z.end+" · "+(z.nurseName||"Assigned nurse")),
-       el("p","meta",z.confirmedAt?"Shift confirmed":"Awaiting check-in"));
+      item.append(el("div","roster-shift-head",
+       el("div","",el("strong","shift-hours",z.start+"–"+z.end),el("p","muted",z.nurseName||"Assigned nurse")),
+       status(Boolean(z.confirmedAt),z.confirmedAt?"Shift confirmed":"Awaiting check-in")));
      }
      if(editable&&!busy){
       if(!z.editing)item.append(button("Edit shift","note","button",()=>{z.editing=true;paint();}));

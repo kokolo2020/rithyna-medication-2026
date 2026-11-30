@@ -25,9 +25,13 @@ async function load(){
   if(!Array.isArray(data.visits)||!["papa","therapist"].includes(data.role))throw new Error();
   for(const visit of data.visits){
    const status={scheduled:"Expected",on_way:"On the way",arrived:"Arrived"}[visit.status]||"Status unavailable";
-   const card=el("article","card therapy-card",el("h3","",visit.discipline==="OT"?"Occupational therapy":"Physical therapy"),
-    el("p","muted",String(visit.therapist)+" · "+stamp(visit.startsAt)),
-    el("strong","",status+(visit.statusAt?" · "+stamp(visit.statusAt):"")));
+   const badge=el("strong","therapy-status "+(visit.status==="arrived"?"is-arrived":visit.status==="on_way"?"is-on-way":""),status);
+   const card=el("article","card therapy-card",
+    el("div","therapy-card-head",el("div","",
+      el("time","therapy-visit-time",stamp(visit.startsAt)),
+      el("h3","",visit.discipline==="OT"?"Occupational therapy":"Physical therapy"),
+      el("p","muted",String(visit.therapist))),badge));
+   if(visit.statusAt)card.append(el("p","therapy-status-time","Updated "+stamp(visit.statusAt)+" · Bangkok"));
    if(visit.note)card.append(el("p","entry-note",String(visit.note)+(visit.noteAt?" · "+stamp(visit.noteAt):"")));
    if(data.role==="therapist"){
     const controls=el("div","therapy-actions");
@@ -52,7 +56,10 @@ async function load(){
     };
     if(visit.status!=="arrived")controls.append(button("Arrived","button primary",()=>void save("arrived")));
     if(visit.status==="scheduled")controls.append(button("On the way","button",()=>void save("on_way")));
-    card.append(controls,el("div","therapy-note",memo,button("Send note","button",()=>void save("note"))));
+    if(controls.childElementCount)card.append(controls);
+    const noteLabel=el("label","therapy-note-label","Short check-in note");
+    memo.id="therapy-note-"+visit.id;noteLabel.htmlFor=memo.id;
+    card.append(noteLabel,el("div","therapy-note",memo,button("Send note","button",()=>void save("note"))));
    }
    views.feed.append(card);
   }
