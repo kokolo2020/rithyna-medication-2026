@@ -12,13 +12,14 @@ export function createHandler({env,store,transport=fetch,clock=Date.now}){
  const cfg=()=>{
   const vars=env.ICARE_PHONE_TEST_CONFIG?JSON.parse(env.ICARE_PHONE_TEST_CONFIG):env;
   const {TEST_ORIGIN:origin,TEST_MASTER_KEY:key,TEST_PAPA_CODE:papa,TEST_NURSE_CODE:nurse,TEST_END:expires,
-   TEST_METERED_APP:app,TEST_METERED_KEY:relay}=vars;
+   TEST_METERED_APP:app,TEST_METERED_KEY:relay,TEST_METERED_USER:turnUser,TEST_METERED_PASSWORD:turnPassword}=vars;
   const end=Date.parse(expires||""), now=clock();
+  const direct=[turnUser,turnPassword].every(x=>typeof x==="string"&&/^[a-z0-9._~-]{8,128}$/i.test(x));
+  const byKey=/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(app||"")&&/^[a-z0-9_.~-]{16,256}$/i.test(relay||"");
   if(!/^https:\/\/[a-z0-9-]+\.netlify\.app$/i.test(origin||"")||!/^[a-z0-9_-]{40,128}$/i.test(key||"")||
    !/^\d{12}$/.test(papa||"")||!/^\d{12}$/.test(nurse||"")||papa===nurse||
-   !(end>now&&end<=now+120*60000)||
-   !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(app||"")||!/^[a-z0-9_.~-]{16,256}$/i.test(relay||""))return null;
-  return {origin,key,papa,nurse,end,app,relay};
+   !(end>now&&end<=now+120*60000)||(!direct&&!byKey))return null;
+  return {origin,key,papa,nurse,end,app,relay,direct,turnUser,turnPassword};
  };
  const sign=(p,key)=>createHmac("sha256",key).update(p).digest("base64url");
  async function body(req){
@@ -110,6 +111,10 @@ export function createHandler({env,store,transport=fetch,clock=Date.now}){
     }
     if(!(await write(prior,next)).modified)continue;
     if(op!=="relay")return out(200,{call:share(next,a),nurses:[]});
+    if(c.direct)return out(200,{iceServers:[{
+     urls:["turn:global.relay.metered.ca:80","turns:global.relay.metered.ca:443?transport=tcp"],
+     username:c.turnUser,credential:c.turnPassword
+    }]});
     const response=await transport("https://"+c.app+".metered.live/api/v1/turn/credentials?"+new URLSearchParams({apiKey:c.relay,region:"global"}),{method:"GET",redirect:"error",signal:AbortSignal.timeout(5000)});
     if(!response.ok)return down();
     const values=await response.json();if(!Array.isArray(values)||values.length>10)return down();
