@@ -2,7 +2,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const state = {
-  token:null, member:null, scheduleAdmin:false, rosterEnabled:false, rosterRead:0, members:[], slots:[], rows:[], historyOpenDays:null, route:"today",
+  token:null, member:null, scheduleAdmin:false, rosterEnabled:false, rosterRead:0, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", route:"today",
   load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteMedName:"", noteMedAmount:"", noteMedOpen:false, noteWhen:null, noteRetry:null, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
 };
 const tz = "Asia/Bangkok";
@@ -59,7 +59,7 @@ async function api(action,{method="GET",data,token=state.token,date}={}) {
 }
 function signout(message="") {
  clockAnchor=null;clearNurseCard();clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
- state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.route="today";state.load="idle";state.day="";state.rosterEnabled=false;state.rosterRead++;state.uncertain=new Set();state.confirming=new Set();
+ state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.route="today";state.load="idle";state.day="";state.rosterEnabled=false;state.rosterRead++;state.uncertain=new Set();state.confirming=new Set();
  if($("record-dialog").open)$("record-dialog").close();
  $("record-dialog").replaceChildren();$("workspace").replaceChildren();$("password").value="";
  $("login-error").textContent="";$("login-error").hidden=true;
@@ -158,7 +158,8 @@ function dayProgress(){
  const entries=[];
  for(const r of state.rows){
   if(r.actualDate!==state.day)continue;
-  entries.push({time:hm(r.actualTime),kind:"medication",row:r,id:val(r.id)});
+  const scheduled=state.progressOrder==="scheduled"&&r.scheduledDate===state.day&&Boolean(hm(r.scheduledTime));
+  entries.push({time:hm(scheduled?r.scheduledTime:r.actualTime),scheduled,kind:"medication",row:r,id:val(r.id)});
  }
  if(state.scheduleAdmin&&state.noteStatus==="ready")for(const n of state.notes){
   const date=new Date(n.occurredAt||n.createdAt||"");
@@ -172,21 +173,36 @@ function dayProgress(){
   el("div","day-progress-copy",el("h2","","Recorded today"),
    el("p","muted",total?done+" of "+total+" scheduled slots recorded":"No medication scheduled today.")),
   button("View records","history","button",()=>route("records")));
+ const order=el("div","progress-order");
+ for(const [value,labelText] of [["scheduled","Schedule order"],["given","Time given"]]){
+  const choice=button(labelText,null,"button",()=>{
+   if(state.progressOrder===value)return;
+   state.progressOrder=value;render();
+   document.querySelector?.('[data-progress-order="'+value+'"]')?.focus();
+  });
+  choice.dataset.progressOrder=value;choice.setAttribute("aria-pressed",String(state.progressOrder===value));order.append(choice);
+ }
  const body=el("ol","progress-timeline");
  for(const e of entries){
   const r=e.row,isNote=e.kind==="note";
   const title=isNote?"Care note":val(r.slotLabel,"Medication");
   const badge=isNote?(r.occurredAt?"Note":"Saved note"):"Given";
   body.append(el("li","progress-event "+e.kind,
-   el("time","",e.time||"Time unavailable"),
+   el("div","progress-event-clock",el("time","",e.time||"Time unavailable"),
+    isNote?null:el("small","muted",e.scheduled?"Scheduled":"Given")),
    el("div","progress-event-copy",el("div","progress-event-head",el("strong","",title),
      el("span","progress-type",badge)),isNote?el("p","entry-note",val(r.text)):medList(r.items),
+     e.scheduled?el("p","meta","Recorded time given: "+(hm(r.actualTime)||"Time unavailable")):null,
      isNote?null:confirmationDetails(r))));
  }
  const noteProblem=state.scheduleAdmin&&state.noteStatus==="error"?el("p","muted","Today’s notes couldn’t load. Tap Refresh to try again."):null;
  const noteLoading=state.scheduleAdmin&&(state.noteStatus==="idle"||state.noteStatus==="loading")?el("p","muted","Loading today’s notes…"):null;
  const noEntries=!entries.length&&!noteProblem&&!noteLoading?el("p","muted","No recorded medication"+(state.scheduleAdmin?" or notes":"")+" today."):null;
- return el("section","card day-progress",head,entries.length?body:null,noteProblem,noteLoading,noEntries);
+ return el("section","card day-progress",head,order,
+  el("p","muted progress-order-help",state.progressOrder==="scheduled"?
+   "Medication is shown at its scheduled time. Notes use their event time.":
+   "Medication is shown at the recorded time given, not the confirmation time."),
+  entries.length?body:null,noteProblem,noteLoading,noEntries);
 }
 
 function render(){

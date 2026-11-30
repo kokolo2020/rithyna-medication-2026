@@ -137,3 +137,9 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .nurse-photo-manager summary{cursor:pointer;font-weight:700;color:var(--deep)}
 .nurse-photo-manager .field{margin:8px 0}
 .nurse-photo-manager .actions{display:flex;gap:8px;flex-wrap:wrap}
+
+.progress-order{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}
+.progress-order .button[aria-pressed="true"]{background:var(--lav);border-color:#d7c8ef;color:var(--deep)}
+.progress-order-help{font-size:.83rem}
+.progress-event-clock{display:grid;gap:1px}
+.progress-event-clock small{font-size:.65rem}
