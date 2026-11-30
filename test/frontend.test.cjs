@@ -93,7 +93,7 @@ async function run(role,quick=""){
     }else assert.match(root.workspace.textContent,/No doses left to record today/);
     assert.match(root.notice.textContent,/Given record saved/);
     if(role==="papa"){
-     findText(root.workspace,"Manage schedule").emit("click");
+     findText(root.workspace,"Manage schedule").emit("click");await tick();
      assert.match(dialog.textContent,/Morning care/);dialog.close();
     }else assert.equal(findText(root.workspace,"Manage schedule"),undefined);
     findText(root.workspace,"View today’s progress").emit("click");await tick();
