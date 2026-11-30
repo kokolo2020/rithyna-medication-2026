@@ -1,8 +1,27 @@
 (() => {
 "use strict";
 const $ = id => document.getElementById(id);
+const themePicker=$("care-theme");
+if(themePicker){
+ const key="icare-theme";
+ const themes={classic:"#3d247c",winter:"#17486f",christmas:"#741c34"};
+ let saved="classic";
+ try{saved=localStorage.getItem(key)||"classic";}catch{}
+ const applyTheme=value=>{
+  const name=Object.prototype.hasOwnProperty.call(themes,value)?value:"classic";
+  document.documentElement.dataset.careTheme=name;
+  themePicker.value=name;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content",themes[name]);
+  return name;
+ };
+ applyTheme(saved);
+ themePicker.addEventListener("change",()=>{
+  const name=applyTheme(themePicker.value);
+  try{localStorage.setItem(key,name);}catch{}
+ });
+}
 const state = {
-  token:null, member:null, staffPinAdmin:false, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, calendarDay:"", calendarLoading:false, teamRead:0, route:"today",
+  token:null, member:null, staffPinAdmin:false, messagesEnabled:false, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, calendarDay:"", calendarLoading:false, teamRead:0, route:"today",
   load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteMedName:"", noteMedAmount:"", noteMedOpen:false, noteWhen:null, noteRetry:null, notePhotos:[], noteChoosing:false, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
 };
 const tz = "Asia/Bangkok";
@@ -60,7 +79,7 @@ async function api(action,{method="GET",data,token=state.token,date,name,id}={})
 function signout(message="") {
  if(loginParent&&!loginForm.parentNode)loginParent.append(loginForm);
  clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
- state.version++;state.read++;state.token=null;state.member=null;state.staffPinAdmin=false;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.calendarDay="";state.calendarLoading=false;state.teamRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
+ state.version++;state.read++;state.messagesEnabled=false;messageRead++;messagesPanel=null;const preview=$("message-peek");if(preview){preview.hidden=true;preview.replaceChildren();}state.token=null;state.member=null;state.staffPinAdmin=false;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.calendarDay="";state.calendarLoading=false;state.teamRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
  if($("record-dialog").open)$("record-dialog").close();
  $("record-dialog").replaceChildren();$("workspace").replaceChildren();$("password").value="";
  $("login-error").textContent="";$("login-error").hidden=true;
@@ -93,12 +112,22 @@ function shell(){
  if(ready){
   const b=button("", "logout","icon-button",()=>signout());
   b.title="Sign out";b.setAttribute("aria-label","Sign out");
-  header.append(el("div","session-name",el("strong","",state.member.name),el("small","",state.member.role==="papa"?"Parent":"Nurse")),b);
+  header.append(el("div","session-name",el("strong","",state.member.name),el("small","",state.member.role==="papa"?"Parent":"Nurse")),
+   state.messagesEnabled?button("Messages","note","button message-nav",()=>route("messages")):null,b);
  }
  const toggle=$("toggle-nav");
  toggle.setAttribute("aria-expanded",String(!state.collapsed));toggle.setAttribute("aria-label",state.collapsed?"Show menu":"Hide menu");toggle.title=state.collapsed?"Show menu":"Hide menu";
 }
-function route(to){if(!state.member||(!["today","records","progress"].includes(to)&&!(state.scheduleAdmin&&["notes","calendar","team"].includes(to))))return;state.route=to;render();if(to==="notes"||to==="progress")void loadNotes();if(to==="calendar")void loadCalendar();if(to==="team")void loadDirectory();window.scrollTo(0,0);}
+function route(to){
+ if(!state.member||(!["today","records","progress"].includes(to)&&!(state.scheduleAdmin&&["notes","calendar","team"].includes(to))&&!(state.messagesEnabled&&to==="messages")))return;
+ if(to!==state.route){messagesPanel=null;const peek=$("message-peek");if(peek){peek.hidden=true;peek.replaceChildren();}}
+ state.route=to;render();
+ if(to==="notes"||to==="progress")void loadNotes();
+ if(to==="calendar")void loadCalendar();
+ if(to==="team")void loadDirectory();
+ if(to==="today"&&state.messagesEnabled)void loadMessages();
+ window.scrollTo(0,0);
+}
 function dataShape(data,key){if(!Array.isArray(data?.[key]))throw new ApiError(502,"invalid_response");return data[key];}
 async function loadCare({silent=false}={}){
  if(!state.member)return false;
@@ -230,6 +259,7 @@ function render(){
  }
  const root=$("workspace");
  if(["calendar","team"].includes(state.route)&&state.scheduleAdmin)return;
+ if(state.route==="messages"&&state.messagesEnabled){renderMessages(root);return;}
  if(state.route==="notes"&&state.scheduleAdmin){renderNotes(root);return;}
  if(state.route==="progress"){
   root.replaceChildren(hero("Today’s progress",showDate(state.day||now().day)),
@@ -657,9 +687,11 @@ async function loadDirectory(){
     const remove=button("","trash","icon-button",()=>openDirectoryEditor("archive",person));
     edit.setAttribute("aria-label","Edit "+person.name);remove.setAttribute("aria-label","Remove "+person.name);
     const pin=kind==="nurse"&&state.staffPinAdmin?button("Set PIN","shield","button",()=>openStaffPin(person)):null;
+    const portal=kind!=="nurse"&&state.messagesEnabled?button("","note","icon-button",()=>openTherapistLink(person)):null;
+    if(portal){portal.title="Manage message link";portal.setAttribute("aria-label","Message link for "+person.name);}
     const name=el("strong","",person.name);
     entries.append(el("li","team-listing",portraitControl(person.name,name,person),
-     el("div","record-title-line team-listing-actions",pin,edit,remove)));
+     el("div","record-title-line team-listing-actions",pin,portal,edit,remove)));
    }
    return group;
   };
@@ -1098,11 +1130,154 @@ function openRecord(initialSlot){
   schedDate.value=state.day||openedDate;actualDate.value=current.day;setChoices(String(initialSlot.id));actualTime.focus();
  }else{setChoices();void loadSlots();schedDate.focus();}
 }
+const messageKind={nurse:"Nurse",pt:"PT",ot:"OT"};
+let messagesPanel=null, messageRead=0;
+function messageForm({parent=false,send,onSent=()=>{}}){
+ const target=el("select","");target.id="message-to";target.required=parent;
+ const text=el("textarea","");text.id="message-text";text.rows=2;text.maxLength=500;text.required=true;
+ text.placeholder="Write a short message…";
+ const status=el("p","muted message-status");status.setAttribute("role","status");
+ const submit=el("button","button primary","Send");submit.type="submit";
+ const form=el("form","message-form",parent?label("To nurse","person",target):null,label("Message","note",text),submit,status);
+ let retry=null, locked=false;
+ const ready=()=>{submit.disabled=locked||(parent&&!target.value);};
+ ready();target.addEventListener("change",ready);
+ form.addEventListener("submit",async e=>{
+  e.preventDefault();
+  const body=text.value.trim(),recipient=parent?target.value:null;
+  if(locked||!body||(parent&&!recipient))return;
+  if(!retry||retry.text!==body||retry.recipient!==recipient)retry={id:crypto.randomUUID(),text:body,recipient};
+  locked=true;ready();text.disabled=true;target.disabled=true;status.textContent="Sending…";
+  try{
+   const r=await send(retry);
+   if(!r?.sent)throw new ApiError(502);
+   text.value="";retry=null;status.textContent="Message sent.";onSent();
+  }catch(e){
+   status.textContent=e.code==="therapist_link_invalid"?"This link is no longer active. Ask Papa for a new one.":e.status===429?"Wait a minute, then try again.":e.status===409?"Message not accepted. Refresh and check the recipient.":"Couldn’t verify delivery. Try again with the same message.";
+  }finally{locked=false;text.disabled=false;target.disabled=false;ready();}
+ });
+ return {form,ready,setNurses(rows){
+  const old=target.value;const first=el("option","",rows.length?"Select a nurse":"No nurse has an active PIN");
+  first.value="";target.replaceChildren(first);
+  for(const row of rows){const opt=el("option","",row.name);opt.value=row.id;target.append(opt);}
+  target.value=rows.some(x=>x.id===old)?old:"";ready();
+ }};
+}
+function messageRow(msg, parent){
+ const heading=msg.sender_kind==="papa"?(parent?"To "+msg.staff_name:"Papa"):
+  (parent?msg.staff_name+" · "+(messageKind[msg.sender_kind]||"Staff"):"You");
+ return el("li","message-row",el("div","message-meta",el("strong","",heading),
+   el("small","muted",noteStamp(msg.sent_at))),el("p","message-body",msg.body));
+}
+async function loadMessages(){
+ const panel=messagesPanel,preview=$("message-peek");
+ if(!state.member||!state.messagesEnabled)return;
+ const v=state.version,r=++messageRead;
+ const active=()=>v===state.version&&r===messageRead&&state.messagesEnabled;
+ try{
+  const data=await api("message-box");
+  if(!active())return;
+  const messages=dataShape(data,"messages"),parent=state.scheduleAdmin;
+  const latest=messages.find(m=>parent?m.sender_kind!=="papa":m.sender_kind==="papa");
+  if(latest&&state.route==="today"){
+   preview.replaceChildren(el("div","section-head",el("strong","",parent?"Latest staff message":"Message from Papa"),
+    button("Open inbox","note","button",()=>route("messages"))),el("ul","messages-list",messageRow(latest,parent)));
+   preview.hidden=false;
+  }else{preview.replaceChildren();preview.hidden=true;}
+  if(panel&&state.route==="messages"&&messagesPanel===panel){
+   const nurses=dataShape(data,"nurses");
+   const currentKey=JSON.stringify(nurses);
+   if(panel.key!==currentKey){panel.key=currentKey;panel.editor.setNurses(nurses);}
+   panel.list.replaceChildren(...messages.map(m=>messageRow(m,parent)));
+   panel.status.textContent=messages.length?"":"No messages yet.";
+  }
+ }catch(e){
+  if(!active())return;
+  if(e.status===401){signout("Your session expired. Sign in again.");return;}
+  preview.hidden=true;preview.replaceChildren();
+  if(panel&&state.route==="messages"&&messagesPanel===panel)panel.status.textContent="Messages couldn’t load. Try Refresh.";
+ }
+}
+function renderMessages(root){
+ if(messagesPanel?.section.isConnected)return;
+ const v=state.version,parent=state.scheduleAdmin;
+ const editor=messageForm({parent,send:async payload=>{
+  if(v!==state.version)throw new ApiError(401);
+  try{return await api("send-message",{method:"POST",data:payload});}
+  catch(e){if(e.status===401&&v===state.version)signout("Your session expired. Sign in again.");throw e;}
+ },onSent:()=>void loadMessages()});
+ const list=el("ul","messages-list"),status=el("p","muted","Loading messages…");
+ const section=el("section","card message-section",el("div","section-head",el("h2","",parent?"Message a nurse":"Message Papa"),
+  button("Refresh","refresh","button",()=>void loadMessages())),editor.form,
+  el("p","muted","In-app only. For urgent care, contact the person directly."),
+  el("h2","","Recent messages"),status,list);
+ messagesPanel={section,editor,list,status,key:null};
+ root.replaceChildren(hero("Messages","Private care team"),section);syncClock();void loadMessages();
+}
+function openTherapistLink(person){
+ const dialog=$("record-dialog"),v=state.version;
+ if(dialog.open||!state.scheduleAdmin||!state.messagesEnabled||!["pt","ot"].includes(person.role))return;
+ const heading=el("h2","","Therapist message link");heading.id="record-title";
+ const info=el("p","muted","Only share this link with "+person.name+". The link lets its holder send messages as this therapist. It gives no access to medication, records or other messages.");
+ const status=el("p","muted");status.setAttribute("role","status");
+ const link=input("url","therapist-share");link.readOnly=true;
+ const wrap=label("Private link","shield",link);wrap.hidden=true;
+ const copy=button("Copy link","check","button primary",async()=>{
+  try{await navigator.clipboard.writeText(link.value);status.textContent="Link copied. Share it privately with this therapist.";}
+  catch{link.focus();link.select();status.textContent="Select and copy the link.";}
+ });copy.hidden=true;
+ const controls=el("div","actions");
+ const grant=button("Create or replace link","plus","button",()=>void change(false));
+ const revoke=button("Revoke link","trash","button",()=>void change(true));
+ const close=button("Close",null,"button",()=>dialog.close());
+ async function change(remove){
+  if(grant.disabled||v!==state.version||!dialog.contains(panel))return;
+  grant.disabled=revoke.disabled=close.disabled=true;copy.hidden=wrap.hidden=true;link.value="";
+  status.textContent="Working…";
+  try{
+   const out=await api("therapist-link",{method:"POST",data:{id:person.id,revoke:remove}});
+   if(v!==state.version||!dialog.open||!dialog.contains(panel))return;
+   if(remove){if(out.revoked!==true)throw new ApiError(502);status.textContent="Link revoked.";return;}
+   if(!uuidLink.test(out.code||""))throw new ApiError(502);
+   const url=new URL(location.pathname,location.origin);url.hash="therapist-message="+out.code;
+   link.value=url.href;wrap.hidden=copy.hidden=false;
+   status.textContent="Private link valid for 30 days. Any previous link no longer works.";
+  }catch(e){
+   if(v!==state.version||!dialog.contains(panel))return;
+   if(e.status===401){signout("Your session expired. Sign in again.");return;}
+   status.textContent="Couldn’t verify the change. Try again.";
+  }finally{grant.disabled=revoke.disabled=close.disabled=false;}
+ }
+ controls.append(grant,revoke,close);
+ const panel=el("section","",heading,el("p","",person.name),info,wrap,copy,status,controls);
+ dialog.replaceChildren(panel);dialog.showModal();
+}
+const uuidLink=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const therapistKey=hash=>/^#therapist-message=(.*)$/.exec(hash)?.[1];
+async function therapistEntry(code){
+ const card=el("section","card login-card therapist-entry",el("h2","","Message Papa"),el("p","muted","Opening private message link…"));
+ const leave=el("a","button","Leave message screen");leave.href=location.pathname;
+ const intro=document.querySelector(".welcome p");if(intro)intro.textContent="Send a private message to Papa. Care records aren’t shown here.";
+ loginForm.replaceWith(card);
+ try{
+  if(!uuidLink.test(code))throw new ApiError(404);
+  const profile=await api("therapist-message",{method:"POST",data:{code},token:null});
+  if(typeof profile.name!=="string"||!["pt","ot"].includes(profile.role))throw new ApiError(404);
+  const editor=messageForm({send:({id,text})=>api("therapist-message",{method:"POST",data:{code,id,text},token:null})});
+  card.replaceChildren(el("h2","","Message Papa"),el("p","",profile.name+" · "+messageKind[profile.role]),
+   editor.form,el("p","muted","For urgent care, contact Papa directly."),leave);
+ }catch(e){
+  card.replaceChildren(el("h2","","Message link unavailable"),
+   el("p","muted",e.status===404?"Ask Papa for a current private link.":"Couldn’t open the link. Refresh to try again."),leave);
+ }
+}
+
 const loginForm=$("login-form"),loginParent=loginForm.parentNode;
+const currentTherapistKey=typeof location==="undefined"?undefined:therapistKey(location.hash);
 const readStaffLink=hash=>/^#nurse-list=([0-9a-f-]{36})$/i.exec(hash)?.[1];
 const staffLinkCode=typeof location==="undefined"?undefined:readStaffLink(location.hash);
 if(typeof location!=="undefined")window.addEventListener("hashchange",()=>{
- if(readStaffLink(location.hash)!==staffLinkCode)location.reload();
+ if(readStaffLink(location.hash)!==staffLinkCode||therapistKey(location.hash)!==currentTherapistKey)location.reload();
 });
 async function loadStaffPicker(){
  if(!staffLinkCode||!$("staff-role"))return;
@@ -1128,13 +1303,17 @@ async function loadStaffPicker(){
   info.lastChild.href=location.pathname;
  }
 }
-void loadStaffPicker();
+if(currentTherapistKey!==undefined)void therapistEntry(currentTherapistKey);else void loadStaffPicker();
 
 $("staff-role")?.addEventListener("change",()=>{
  const pwd=$("password"),nurse=$("staff-role").value==="nurse";
  pwd.value="";pwd.placeholder=nurse?"6-digit nurse PIN":"";
  pwd.autocomplete=nurse?"off":"current-password";
  if($("staff-link-help"))$("staff-link-help").hidden=!nurse||Boolean(staffLinkCode);
+ const therapy=["pt","ot"].includes($("staff-role").value);
+ if($("therapist-link-help"))$("therapist-link-help").hidden=!therapy;
+ $("login-submit").disabled=therapy;
+
  $("login-error").hidden=true;
 });
 loginForm.addEventListener("submit",async e=>{
@@ -1157,11 +1336,11 @@ loginForm.addEventListener("submit",async e=>{
   const session=await api("session",{token:auth.accessToken});
   if(v!==state.version)return;
   if(!session.member?.id||!session.member?.name||!["papa","nurse"].includes(session.member.role))throw new ApiError(403);
-  state.token=auth.accessToken;state.member=session.member;state.staffPinAdmin=session.staffPinAdmin===true&&session.member.role==="papa";state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.amendmentsEnabled=session.amendmentsEnabled===true&&session.member.role==="papa";state.route="today";
+  state.token=auth.accessToken;state.member=session.member;state.staffPinAdmin=session.staffPinAdmin===true&&session.member.role==="papa";state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.amendmentsEnabled=session.amendmentsEnabled===true&&session.member.role==="papa";state.messagesEnabled=session.messagesEnabled===true;state.route="today";
   // Removing the successful form lets the browser offer to save the PIN.
   // The app itself never stores it. The same cleared form returns at sign-out.
   loginForm.remove?.();name.value="";say(session.member.role==="nurse"&&auth.arrivalUpdated===false?
-   "You’re signed in. The sign-in message couldn’t be confirmed; let Papa know directly.":"");shell();void loadCare();
+   "You’re signed in. The sign-in message couldn’t be confirmed; let Papa know directly.":"");shell();void loadCare();if(state.messagesEnabled)void loadMessages();
  }catch(ex){
   if(v!==state.version)return;
   err.textContent=ex.code==="pick_nurse"?"Select your nurse name.":ex.code==="invalid_nurse_pin"?"Enter the nurse’s six-digit PIN, not Papa’s PIN.":ex.code==="staff_not_enabled"?"Therapist sign-in is not enabled yet.":ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
@@ -1174,6 +1353,7 @@ for(const b of document.querySelectorAll("[data-route]"))b.addEventListener("cli
 $("toggle-nav").addEventListener("click",()=>{state.collapsed=!state.collapsed;shell();});
 setInterval(()=>{
  syncClock();
+ if(state.messagesEnabled&&["messages","today"].includes(state.route)&&document.visibilityState==="visible")void loadMessages();
  if(state.staffPinAdmin&&state.route==="team"&&document.visibilityState==="visible")void staffSignins();
  if(state.member&&state.route==="calendar"&&!state.calendarLoading&&state.calendarDay!==now().day&&!$("record-dialog").open)void loadCalendar();
  if(state.member&&state.load==="ready"&&state.day!==now().day&&!$("record-dialog").open)void loadCare();
@@ -1182,6 +1362,7 @@ document.addEventListener("visibilitychange",()=>{
  if(state.member&&document.visibilityState==="visible"){
   if(state.route==="calendar"&&!state.calendarLoading&&!$("record-dialog").open&&state.calendarDay!==now().day)void loadCalendar();
   void loadCare();
+  if(state.messagesEnabled&&["messages","today"].includes(state.route))void loadMessages();
  }
 });
 window.addEventListener("pagehide",()=>{if(state.member)signout();});

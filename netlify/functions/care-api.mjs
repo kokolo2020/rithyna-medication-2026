@@ -3,6 +3,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
+  ["message-box","GET"], ["send-message","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
@@ -140,6 +141,22 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
     const bodyInvalid = error => fail(400, error, "invalid_request");
 
     try {
+      if(action==="therapist-message"){
+        if(!staffEnabled||!liveOwner)return unavailable();
+        const b=await readBody(request);
+        const sending=b?.id!==undefined||b?.text!==undefined;
+        if(typeof b?.code!=="string"||!UUID.test(b.code)||(sending&&
+         (typeof b.id!=="string"||!UUID.test(b.id)||typeof b.text!=="string"||!b.text.trim()||b.text.trim().length>500)))
+          return bodyInvalid("Check your link and message.");
+        const result=await upstream("/rest/v1/rpc/care_therapist_message",{body:{p_key:b.code,p_id:sending?b.id:null,p_body:sending?b.text.trim():null}});
+        if(!result.ok)return unavailable();
+        if(!result.data)return fail(404,"Ask Papa for a current therapist link.","therapist_link_invalid");
+        if(!sending&&["pt","ot"].includes(result.data.role)&&typeof result.data.name==="string")
+          return respond(200,{role:result.data.role,name:result.data.name});
+        if(sending&&result.data.sent===true)return respond(200,{sent:true});
+        if(result.data.limited)return fail(429,"Wait a minute before sending another message.","message_limit");
+        return fail(409,"That message could not be verified.","message_conflict");
+      }
       if(action==="staff-picker"){
         if(!staffEnabled||!liveOwner)return unavailable();
         const body=await readBody(request);
@@ -191,7 +208,38 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
 
       if (action === "session") return respond(200, {member:actor,...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),
         ...(amendmentsEnabled&&lookup.scheduleAdmin?{amendmentsEnabled:true}:{}),
-        ...(staffEnabled&&lookup.scheduleAdmin?{staffPinAdmin:true}:{})});
+        ...(staffEnabled&&lookup.scheduleAdmin?{staffPinAdmin:true}:{}),
+        ...(staffEnabled&&liveOwner&&(lookup.scheduleAdmin||actor.role==="nurse")?{messagesEnabled:true}:{})});
+      if(["message-box","send-message","therapist-link"].includes(action)){
+        if(!staffEnabled||!liveOwner||(!lookup.scheduleAdmin&&actor.role!=="nurse"))return forbidden();
+        let endpoint,body;
+        if(action==="message-box"){endpoint="care_message_box";body={};}
+        if(action==="send-message"){
+          const b=await readBody(request);
+          const recipient=b?.recipient??null;
+          if(typeof b?.id!=="string"||!UUID.test(b.id)||typeof b.text!=="string"||!b.text.trim()||b.text.trim().length>500||
+           (lookup.scheduleAdmin?(typeof recipient!=="string"||!UUID.test(recipient)):recipient!==null))
+            return bodyInvalid("Check the recipient and message.");
+          endpoint="care_message_send";body={p_id:b.id,p_body:b.text.trim(),p_recipient:recipient};
+        }
+        if(action==="therapist-link"){
+          if(!lookup.scheduleAdmin)return forbidden();
+          const b=await readBody(request);
+          if(typeof b?.id!=="string"||!UUID.test(b.id)||typeof b.revoke!=="boolean")return bodyInvalid("Choose a therapist profile.");
+          endpoint="care_therapist_manage_link";body={p_directory:b.id,p_revoke:b.revoke};
+        }
+        const result=await upstream("/rest/v1/rpc/"+endpoint,{token,body});
+        if(result.status===401)return unauthenticated();
+        if(result.status===403||result.data?.code==="42501")return forbidden();
+        if(!result.ok)return unavailable();
+        if(action==="message-box"&&Array.isArray(result.data?.messages)&&Array.isArray(result.data?.nurses))
+          return respond(200,{messages:result.data.messages,nurses:lookup.scheduleAdmin?result.data.nurses:[]});
+        if(action==="send-message")
+          return result.data===true?respond(200,{sent:true}):fail(409,"The message wasn’t accepted. Refresh and check the recipient.","message_conflict");
+        if(action==="therapist-link")
+          return result.data?respond(200,result.data):fail(404,"This therapist profile isn’t available.","therapist_unavailable");
+        return unavailable();
+      }
       if(action==="make-staff-picker"){
         if(!staffEnabled||!liveOwner||!lookup.scheduleAdmin)return forbidden();
         const body=await readBody(request);

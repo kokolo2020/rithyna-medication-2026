@@ -12,6 +12,7 @@
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
  <symbol id="heart" viewBox="0 0 24 24"><path d="M20.6 5a5 5 0 0 0-7.1 0L12 6.5 10.5 5a5 5 0 0 0-7.1 7.1l8.6 8.4 8.6-8.4a5 5 0 0 0 0-7.1Z"/><path d="M5.5 12h3l1.5-3 2.2 6 1.8-3h4"/></symbol>
+ <symbol id="season-icon" viewBox="0 0 24 24"><path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 3 3-3M9 20l3-3 3 3M3.5 10l4 .5-.5-4M17 17.5l-.5-4 4 .5M3.5 14l4-.5-.5 4M17 6.5l-.5 4 4-.5"/></symbol>
  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></symbol>
  <symbol id="history" viewBox="0 0 24 24"><path d="M3 9a9 9 0 1 1 1.7 9.2M3 4v5h5m4-2v5l3 2"/></symbol>
  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 22s8-3 8-11V5l-8-3-8 3v6c0 8 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></symbol>
@@ -33,8 +34,16 @@
 <header class="top">
  <div class="top-brand"><button id="toggle-nav" class="icon-button hide-mobile" type="button" aria-label="Hide menu" aria-controls="sidebar" aria-expanded="true" hidden><svg class="icon" aria-hidden="true"><use href="#menu"></use></svg></button>
  <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#heart"></use></svg></span>
- <div class="brand-type"><strong>iCare</strong><span>v11 · Test workspace</span></div></div>
- <div id="session-nav" class="session-nav" hidden></div>
+ <div class="brand-type"><strong>iCare</strong><span>v12 · Test workspace</span></div></div>
+ <div class="top-tools">
+  <label class="theme-picker">
+   <svg class="icon" aria-hidden="true"><use href="#season-icon"></use></svg><span aria-hidden="true">Theme</span>
+   <select id="care-theme" aria-label="Theme" title="Choose appearance">
+    <option value="classic">Classic</option><option value="winter">Winter</option><option value="christmas">Christmas</option>
+   </select>
+  </label>
+  <div id="session-nav" class="session-nav" hidden></div>
+ </div>
 </header>
 <aside id="sidebar" class="sidebar" hidden>
  <div class="side-section">CARE WORKSPACE</div>
@@ -48,6 +57,7 @@
  <div class="side-footer"><svg class="icon" aria-hidden="true"><use href="#shield"></use></svg><span>Team sign-in required</span></div>
 </aside>
 <main id="main" class="main">
+ <section id="message-peek" class="card message-peek" hidden></section>
  <div id="notice" class="notice" aria-live="polite" hidden></div>
  <section id="signin" class="signin">
   <div class="welcome"><span class="eyebrow">PRIVATE CARE WORKSPACE</span><h1>Better care,<br>together.</h1><p>A shared view of what was given, when, and by whom.</p><div class="welcome-emblem" aria-hidden="true"><svg class="icon"><use href="#heart"></use></svg></div></div>
@@ -58,6 +68,7 @@
     <option value="papa">Papa</option><option value="nurse">Nurse</option>
     <option value="pt">Physical Therapy (PT)</option><option value="ot">Occupational Therapy (OT)</option>
    </select></div>
+   <p class="muted" id="therapist-link-help" hidden>Use your individual message link from Papa. It opens a private send-only screen.</p>
    <p class="muted" id="staff-link-help" hidden>Nurses: use the staff link from Papa for the name dropdown.</p>
    <div id="typed-signin-name"><label for="email">Name</label><input id="email" name="email" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
    <div id="picked-signin-name" hidden><label for="staff-name-picker">Nurse name</label><select id="staff-name-picker" disabled><option value="">Select your name</option></select><p class="muted" id="staff-picker-info"></p></div>

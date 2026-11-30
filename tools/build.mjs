@@ -17,11 +17,11 @@ for(const name of assets){
   let content=await readFile(new URL(name,root),"utf8");
   if(name==="index.html" && process.env.ICARE_BUILD_LIVE==="true")content=content
     .replace("iCare · Sign-in test","iCare · Private care workspace")
-    .replace("v11 · Test workspace","v11 · Private workspace")
+    .replace("v12 · Test workspace","v12 · Private workspace")
     .replace("Test workspace only. Use your test name and PIN. Do not enter real care information.","Sign in with your private name and PIN. Automatic reminders are not enabled.");
   if(name==="index.html" && process.env.ICARE_BUILD_LIVE==="true")
     content=content.replace('id="staff-role-field" hidden','id="staff-role-field"')
-      .replace("Sign in with your private name and PIN. Automatic reminders are not enabled.","Select your role and enter your private name and PIN. Therapist sign-in and automatic reminders aren’t enabled yet.");
+      .replace("Sign in with your private name and PIN. Automatic reminders are not enabled.","Papa and nurses use a name and PIN. Therapists use their private message link.");
   if(name==="index.html")content=content
    .replace("./assets/care.js","./assets/care.js?v="+jsVersion)
    .replace("./assets/care.css","./assets/care.css?v="+cssVersion);
