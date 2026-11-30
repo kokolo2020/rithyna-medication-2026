@@ -62,7 +62,8 @@ async function run(role,quick=""){
  assert.match(root["workspace"].textContent,/Fictional A/);
  assert.equal(calls.find(x=>x.a==="schedule").day,null);
  assert.match(root["workspace"].textContent,/6 Aug 2042/);
- assert.match(root["workspace"].textContent,quick==="remaining"?/0 of 2 scheduled slots recorded/:/0 of 1 scheduled slots recorded/);
+ assert.equal(walk(root.workspace,n=>n.className==="day-progress"),undefined);
+ assert(!calls.some(x=>x.a==="notes"));
  const dialog=root["record-dialog"];
  function field(id){const e=walk(dialog,n=>n.id===id);assert(e,id);return e;}
  function form(){return walk(dialog,n=>n.tagName==="form");}
@@ -85,17 +86,20 @@ async function run(role,quick=""){
    if(quick==="success"||quick==="remaining"){
     const pendingCards=walk(root.workspace,n=>n.className==="doses");
     assert.doesNotMatch(pendingCards?.textContent||"",/Fictional A/);
-    const timeline=walk(root.workspace,n=>n.className==="progress-timeline");
-    assert.match(timeline.textContent,/12:01.*Given.*Fictional A/);
+    assert.equal(walk(root.workspace,n=>n.className==="progress-timeline"),undefined);
     if(quick==="remaining"){
      assert.match(root.workspace.textContent,/Fictional B/);
-     assert.match(root.workspace.textContent,/1 of 2 scheduled slots recorded/);
+
     }else assert.match(root.workspace.textContent,/No doses left to record today/);
     assert.match(root.notice.textContent,/Given record saved/);
     if(role==="papa"){
      findText(root.workspace,"Manage schedule").emit("click");
      assert.match(dialog.textContent,/Morning care/);dialog.close();
     }else assert.equal(findText(root.workspace,"Manage schedule"),undefined);
+    findText(root.workspace,"View today’s progress").emit("click");await tick();
+    assert.match(walk(root.workspace,n=>n.className==="progress-timeline").textContent,/12:01.*Given.*Fictional A/);
+    if(quick==="remaining")assert.match(root.workspace.textContent,/1 of 2 scheduled slots recorded/);
+    assert.equal(findText(root.workspace,"Confirm given now"),undefined);
     findText(root.workspace,"View records").emit("click");
     assert.match(root.workspace.textContent,/Fictional A/);
     assert(root.workspace.textContent.includes("Given by "+member.name+" · Logged by "+member.name));
@@ -118,8 +122,10 @@ async function run(role,quick=""){
  assert.equal(recordRequests[0].actualDate,"2042-08-06");
  assert.equal(recordRequests[0].givenById,role==="papa"?"nurse-other":undefined);
  assert.equal(findText(root["workspace"],"Confirm given"),undefined);
- assert.match(walk(root.workspace,n=>n.className==="progress-timeline").textContent,/08:02.*Given.*Fictional A/);
+ assert.equal(walk(root.workspace,n=>n.className==="progress-timeline"),undefined);
  assert.match(root["workspace"].textContent,/No doses left to record today/);
+ findText(root.workspace,"View today’s progress").emit("click");await tick();
+ assert.match(walk(root.workspace,n=>n.className==="progress-timeline").textContent,/08:02.*Given.*Fictional A/);
  assert.match(root["workspace"].textContent,/Today’s progress/);
  assert.match(root["workspace"].textContent,/1 of 1 scheduled slots recorded/);
  findText(root["workspace"],"View records").emit("click");

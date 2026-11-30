@@ -80,14 +80,14 @@ function shell(){
  const toggle=$("toggle-nav");
  toggle.setAttribute("aria-expanded",String(!state.collapsed));toggle.setAttribute("aria-label",state.collapsed?"Show menu":"Hide menu");toggle.title=state.collapsed?"Show menu":"Hide menu";
 }
-function route(to){if(!state.member||(!["today","records"].includes(to)&&!(state.scheduleAdmin&&to==="notes")))return;state.route=to;render();if(to==="notes")void loadNotes();window.scrollTo(0,0);}
+function route(to){if(!state.member||(!["today","records","progress"].includes(to)&&!(state.scheduleAdmin&&to==="notes")))return;state.route=to;render();if(to==="notes"||to==="progress")void loadNotes();window.scrollTo(0,0);}
 function dataShape(data,key){if(!Array.isArray(data?.[key]))throw new ApiError(502,"invalid_response");return data[key];}
 async function loadCare({silent=false}={}){
  if(!state.member)return false;
  const v=state.version,read=++state.read;
  if(!silent){
   state.load="loading";render();
-  if(state.route==="today"&&state.scheduleAdmin)void loadNotes();
+  if(state.route==="progress"&&state.scheduleAdmin)void loadNotes();
  }
  try{
   const [s,h,m]=await Promise.all([api("schedule").then(data=>({data,received:performance.now()})),api("history"),state.member.role==="papa"?api("members").catch(e=>{if(e.status===401)throw e;return {members:[]};}):{members:[]}]);
@@ -168,7 +168,7 @@ function dayProgress(){
  }
  entries.sort((a,b)=>(a.time||"99:99").localeCompare(b.time||"99:99")||a.kind.localeCompare(b.kind)||a.id.localeCompare(b.id));
  const head=el("div","day-progress-head",tile(complete?"check":"history",complete?"green":"purple"),
-  el("div","day-progress-copy",el("h2","","Today’s progress"),
+  el("div","day-progress-copy",el("h2","","Recorded today"),
    el("p","muted",total?done+" of "+total+" scheduled slots recorded":"No medication scheduled today.")),
   button("View records","history","button",()=>route("records")));
  const body=el("ol","progress-timeline");
@@ -190,15 +190,25 @@ function dayProgress(){
 function render(){
  if(!state.member)return;
  for(const n of document.querySelectorAll("[data-route]")){
-  if(n.dataset.route===state.route)n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");
+  if(n.dataset.route===state.route||(state.route==="progress"&&n.dataset.route==="today"))n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");
  }
  const root=$("workspace");
  if(state.route==="notes"&&state.scheduleAdmin){renderNotes(root);return;}
+ if(state.route==="progress"){
+  root.replaceChildren(hero("Today’s progress",showDate(state.day||now().day)),
+   el("div","section-head progress-nav",
+    button("Back to medication schedule","calendar","button",()=>route("today")),refreshButton()),
+   state.load==="ready"?dayProgress():state.load==="loading"?
+    empty("Loading today’s progress","Retrieving today’s medication records.","clock"):
+    empty("Progress couldn’t load","Tap Refresh to try again.","shield"));
+  syncClock();return;
+ }
  const today=state.route==="today";
  const head=hero(today?"Today":"Records",today?showDate(state.day||now().day):"Medication administration history");
  const caption=el("div","",el("h2","",today?"Medication schedule":"Administration log"),
   today?el("small","","Confirm only after all items shown were given. Not recorded does not mean not given."):null);
  const actions=el("div","hero-inline",refreshButton());
+ if(today)actions.append(button("View today’s progress","history","button",()=>route("progress")));
  if(today&&state.scheduleAdmin)actions.prepend(button("Add note","plus","button primary",()=>route("notes")));
  if(today&&state.load==="ready"&&state.scheduleAdmin)
   actions.append(button("Manage schedule","calendar","button",showScheduleSettings));
@@ -208,8 +218,6 @@ function render(){
  if(state.load==="loading"){root.append(empty("Loading care workspace","Retrieving the schedule and records.","clock"));syncClock();return;}
  if(state.load!=="ready"){root.append(empty("Care information couldn’t load","No new record can be made until the schedule and history load. "+emptyMessage,"shield"));syncClock();return;}
  if(today){
-  const progress=dayProgress();
-  root.replaceChildren(head,progress,section);
   if(!state.slots.length){root.append(empty("No medications scheduled","There are no schedule entries for this date."));syncClock();return;}
   const pending=state.slots.filter(s=>!recorded(s.id,state.day));
   if(!pending.length){root.append(empty("No doses left to record today","Confirmed doses are in Records.","check"));syncClock();return;}
@@ -255,7 +263,7 @@ function noteStamp(value){
 async function loadNotes(){
  if(!state.scheduleAdmin)return;
  const v=state.version,r=++state.noteRead;
- state.noteStatus="loading";if(state.route==="notes")render();
+ state.noteStatus="loading";if(state.route==="notes"||state.route==="progress")render();
  try{
   const res=await api("notes");if(v!==state.version||r!==state.noteRead)return;
   state.notes=dataShape(res,"notes");state.noteStatus="ready";
@@ -264,7 +272,7 @@ async function loadNotes(){
   if(ex.status===401){signout("Your session expired. Sign in again.");return;}
   state.noteStatus="error";
  }
- if(state.route==="notes"||state.route==="today"&&state.load==="ready")render();
+ if(state.route==="notes"||state.route==="progress")render();
 }
 function renderNotes(root){
  const form=el("form","card note-form");
