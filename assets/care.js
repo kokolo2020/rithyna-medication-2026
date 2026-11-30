@@ -748,14 +748,19 @@ async function loadCalendar(month){
  if(!state.scheduleAdmin||state.route!=="calendar")return;
  const root=$("workspace"),v=state.version,r=++state.calendarRead;
  const current=()=>v===state.version&&r===state.calendarRead&&state.route==="calendar";
- const requestDay=now().day,guess=dayOffset(requestDay,1);
+ const requestDay=now().day;
+ const newDay=!!state.calendarDay&&state.calendarDay!==requestDay;
  state.calendarLoading=true;
- const show=month||state.calendarMonth||guess.slice(0,7)+"-01";
+ const show=month||(!newDay&&state.calendarMonth)||requestDay.slice(0,7)+"-01";
  const banner=hero("Care calendar","Nurse shifts and appointments · Bangkok time");
  const tomorrowBox=el("section","card care-plan-card");
  const gridCard=el("section","card care-plan-card");
- root.replaceChildren(banner,tomorrowBox,gridCard);
- tomorrowBox.append(el("h2","","Tomorrow"),el("p","muted","Loading coverage…"));
+ const dayCard=el("section","card care-plan-card calendar-day-card");
+ const details=el("div","calendar-day-details");
+ dayCard.append(details);
+ root.replaceChildren(banner,dayCard,gridCard,tomorrowBox);
+ details.append(el("h2","","Today"),el("p","muted","Loading calendar…"));
+ tomorrowBox.hidden=true;
  syncClock();
  try{
   const data=await api("calendar",{date:show});
@@ -764,10 +769,10 @@ async function loadCalendar(month){
   const events=dataShape(data,"events"),next=dataShape(data,"tomorrowEvents");
   state.calendarMonth=show;
   state.calendarDay=dayOffset(data.tomorrow,-1);
-  tomorrowBox.replaceChildren(el("p","eyebrow","","TOMORROW"),el("h2","","Who’s coming"),
+  tomorrowBox.hidden=false;
+  tomorrowBox.replaceChildren(el("h2","","Tomorrow"),
    el("p","muted",showDate(data.tomorrow)),
    planRows(next,"No nurse or appointment listed."),
-   ...(state.appointmentsEnabled?[button("Manage appointments","calendar","button",()=>route("appointments"))]:[]),
    el("p","muted plan-only","Planned schedule only. Check-ins and alerts aren’t active."));
   const start=new Date(show+"T00:00:00Z"), labelMonth=new Intl.DateTimeFormat("en-GB",{month:"long",year:"numeric",timeZone:"UTC"});
   const nextMonth=delta=>new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+delta,1)).toISOString().slice(0,10);
@@ -775,33 +780,40 @@ async function loadCalendar(month){
   const forward=button("›",null,"button",()=>void loadCalendar(nextMonth(1)));
   prev.setAttribute("aria-label","Previous month");forward.setAttribute("aria-label","Next month");
   prev.disabled=show<="2000-01-01";forward.disabled=show>="2099-12-01";
-  const grid=el("div","month-grid"), details=el("div","calendar-day-details");
+  const grid=el("div","month-grid");
   const count=new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,0)).getUTCDate();
   const cells=[];
   for(const name of ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"])grid.append(el("span","weekday",name));
   for(let i=0;i<(start.getUTCDay()+6)%7;i++)grid.append(el("span","month-gap"));
-  const renderDay=day=>{
+  const renderDay=(day,userSelected=false)=>{
    state.calendarSelected=day;
    for(const [cell,iso] of cells)cell.setAttribute("aria-pressed",String(iso===day));
-   details.replaceChildren(el("h3","",showDate(day)),planRows(events.filter(x=>x.day===day),"No shift or appointment listed."));
+   const isToday=day===state.calendarDay;
+   details.replaceChildren(el("h2","",isToday?"Today":showDate(day)));
+   if(isToday)details.append(el("p","muted",showDate(day)));
+   details.append(planRows(events.filter(x=>x.day===day),"No shift or appointment listed."));
+   if(userSelected&&dayCard.getBoundingClientRect().top<($("app-shell").querySelector(".top")?.offsetHeight||0)+8)
+    dayCard.scrollIntoView({block:"start"});
   };
   for(let k=0;k<count;k++){
    const day=dayOffset(show,k),filled=events.some(x=>x.day===day);
-   const cell=button(String(k+1),null,"button day-cell"+(filled?" has-plan":""),()=>renderDay(day));
+   const cell=button(String(k+1),null,"button day-cell"+(filled?" has-plan":""),()=>renderDay(day,true));
    cell.setAttribute("aria-label",showDate(day)+(filled?", plans listed":", no plans listed"));
    if(filled)cell.append(el("span","plan-dot"));
    cells.push([cell,day]);grid.append(cell);
   }
-  const initial=state.calendarSelected.startsWith(show.slice(0,7))?state.calendarSelected:
-    data.tomorrow.startsWith(show.slice(0,7))?data.tomorrow:show;
-  gridCard.append(el("div","calendar-month-head",prev,el("h2","",labelMonth.format(start)),forward),grid,details);
+  const yyyymm=show.slice(0,7);
+  const initial=!newDay&&state.calendarSelected.startsWith(yyyymm)?state.calendarSelected:
+    state.calendarDay.startsWith(yyyymm)?state.calendarDay:show;
+  if(state.appointmentsEnabled)dayCard.append(button("Manage appointments","calendar","button",()=>route("appointments")));
+  gridCard.append(el("div","calendar-month-head",prev,el("h2","",labelMonth.format(start)),forward),grid);
   renderDay(initial);
  }catch(e){
   if(!current())return;
   if(e.status===401){signout("Your session expired. Sign in again.");return;}
-  tomorrowBox.replaceChildren(el("h2","","Calendar unavailable"),el("p","muted","No coverage has been inferred."),
+  details.replaceChildren(el("h2","","Calendar unavailable"),el("p","muted","No coverage has been inferred."),
    button("Retry","refresh","button",()=>void loadCalendar(show)));
-  gridCard.hidden=true;
+  gridCard.hidden=true;tomorrowBox.hidden=true;
   state.calendarDay=requestDay;
  }finally{if(v===state.version&&r===state.calendarRead)state.calendarLoading=false;}
 }
