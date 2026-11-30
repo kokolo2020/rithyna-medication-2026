@@ -74,7 +74,7 @@ export function createHandler({env,store,transport=fetch,clock=Date.now}){
     if(action==="members")return out(200,{members:[]});
     if(action==="video-state"){
      const current=(await store.getWithMetadata(storeKey,{type:"json"}))?.data;
-     return out(200,{call:active(current,clock())&&visible(current,a)?share(current,a):null,nurses:a.role==="papa"?[who("nurse")]:[]});
+     return out(200,{call:current?.window===c.end&&active(current,clock())&&visible(current,a)?share(current,a):null,nurses:a.role==="papa"?[who("nurse")]:[]});
     }
     return out(404,{code:"not_found"});
    }
@@ -82,12 +82,12 @@ export function createHandler({env,store,transport=fetch,clock=Date.now}){
    const b=await body(req),op=action==="video-relay"?"relay":b?.action;
    if(!b||!["start","accept","decline","end","offer","answer","clear","relay"].includes(op))return out(400,{code:"invalid"});
    for(let i=0;i<4;i++){
-    const prior=await store.getWithMetadata(storeKey,{type:"json"}), r=prior?.data, now=clock();
+    const prior=await store.getWithMetadata(storeKey,{type:"json"}), r=prior?.data?.window===c.end?prior.data:null, now=clock();
     let next;
     if(op==="start"){
      if(active(r,now)||r?.starts>=6||(r&&now-r.started<4000)||c.end-now<2*60000||
       (a.role==="papa"?b.recipient!==IDs.nurse:b.recipient!=null))return out(409,{code:"call_unavailable"});
-     next={id:randomUUID(),caller:a.role,callerSid:a.sid,calleeSid:null,started:now,starts:(r?.starts||0)+1,exp:Math.min(c.end,now+45000),status:"ringing",offer:null,answer:null,clear:false,grants:{}};
+     next={id:randomUUID(),window:c.end,caller:a.role,callerSid:a.sid,calleeSid:null,started:now,starts:(r?.starts||0)+1,exp:Math.min(c.end,now+45000),status:"ringing",offer:null,answer:null,clear:false,grants:{}};
     }else{
      if(!active(r,now)||b.id!==r.id||!visible(r,a))return forbidden();
      const caller=r.caller===a.role;

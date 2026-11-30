@@ -1736,7 +1736,7 @@ loginForm.addEventListener("submit",async e=>{
    "You’re signed in. The sign-in message couldn’t be confirmed; let Papa know directly.":"");shell();void loadCare();if(state.messagesEnabled)void loadMessages();videoPilot?.start();
  }catch(ex){
   if(v!==state.version)return;
-  err.textContent=ex.code==="pick_nurse"?"Select your nurse name.":ex.code==="invalid_nurse_pin"?"Enter the nurse’s 12-digit test code.":ex.code==="staff_not_enabled"?"Therapist sign-in is not enabled yet.":ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
+  err.textContent=ex.code==="pick_nurse"?"Select your nurse name.":ex.code==="invalid_nurse_pin"?"Enter the nurse’s 12-digit test code.":ex.code==="staff_not_enabled"?"Therapist sign-in is not enabled yet.":ex.status===401?"Test name or code wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"This private test may not be open. Check the test window and try again.";
   err.hidden=false;
  }finally{
   request.password="";pwd.value="";submit.disabled=false;submit.textContent="Sign in";
