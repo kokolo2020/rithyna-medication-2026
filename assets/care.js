@@ -88,6 +88,7 @@ async function loadCare({silent=false}={}){
  const v=state.version,read=++state.read;
  if(!silent){
   state.load="loading";render();
+  if(state.route==="today"&&state.scheduleAdmin)void loadNotes();
  }
  try{
   const [s,h,m]=await Promise.all([api("schedule").then(data=>({data,received:performance.now()})),api("history"),state.member.role==="papa"?api("members").catch(e=>{if(e.status===401)throw e;return {members:[]};}):{members:[]}]);
@@ -152,14 +153,41 @@ function refreshButton(){
 }
 function dayProgress(){
  const total=state.slots.length;
- if(!total)return null;
  const done=state.slots.filter(s=>recorded(s.id,state.day)).length;
- const complete=done===total;
- return el("section","card day-progress",tile(complete?"check":"history",complete?"green":"purple"),
-   el("div","day-progress-copy",el("h2","",complete?"All scheduled slots recorded":"Today’s progress"),
-      el("p","muted",done+" of "+total+" scheduled slots recorded")),
-   button("View records","history","button",()=>route("records")));
+ const complete=total>0&&done===total;
+ const entries=[];
+ for(const r of state.rows){
+  if(r.actualDate!==state.day)continue;
+  entries.push({time:hm(r.actualTime),kind:"medication",row:r,id:val(r.id)});
+ }
+ if(state.scheduleAdmin&&state.noteStatus==="ready")for(const n of state.notes){
+  const date=new Date(n.occurredAt||n.createdAt||"");
+  if(!Number.isFinite(date.valueOf()))continue;
+  const parts=Object.fromEntries(dateFmt.formatToParts(date).map(p=>[p.type,p.value]));
+  if(parts.year+"-"+parts.month+"-"+parts.day!==state.day)continue;
+  entries.push({time:timeFmt.format(date),kind:"note",row:n,id:val(n.id)});
+ }
+ entries.sort((a,b)=>(a.time||"99:99").localeCompare(b.time||"99:99")||a.kind.localeCompare(b.kind)||a.id.localeCompare(b.id));
+ const head=el("div","day-progress-head",tile(complete?"check":"history",complete?"green":"purple"),
+  el("div","day-progress-copy",el("h2","","Today’s progress"),
+   el("p","muted",total?done+" of "+total+" scheduled slots recorded":"No medication scheduled today.")),
+  button("View records","history","button",()=>route("records")));
+ const body=el("ol","progress-timeline");
+ for(const e of entries){
+  const r=e.row,isNote=e.kind==="note";
+  const title=isNote?"Care note":val(r.slotLabel,"Medication");
+  const badge=isNote?(r.occurredAt?"Note":"Saved note"):"Given";
+  body.append(el("li","progress-event "+e.kind,
+   el("time","",e.time||"Time unavailable"),
+   el("div","progress-event-copy",el("div","progress-event-head",el("strong","",title),
+     el("span","progress-type",badge)),isNote?el("p","entry-note",val(r.text)):medList(r.items))));
+ }
+ const noteProblem=state.scheduleAdmin&&state.noteStatus==="error"?el("p","muted","Today’s notes couldn’t load. Tap Refresh to try again."):null;
+ const noteLoading=state.scheduleAdmin&&(state.noteStatus==="idle"||state.noteStatus==="loading")?el("p","muted","Loading today’s notes…"):null;
+ const noEntries=!entries.length&&!noteProblem&&!noteLoading?el("p","muted","No recorded medication"+(state.scheduleAdmin?" or notes":"")+" today."):null;
+ return el("section","card day-progress",head,entries.length?body:null,noteProblem,noteLoading,noEntries);
 }
+
 function render(){
  if(!state.member)return;
  for(const n of document.querySelectorAll("[data-route]")){
@@ -183,7 +211,7 @@ function render(){
  if(state.load!=="ready"){root.append(empty("Care information couldn’t load","No new record can be made until the schedule and history load. "+emptyMessage,"shield"));syncClock();return;}
  if(today){
   const progress=dayProgress();
-  if(progress)root.replaceChildren(head,progress,section);
+  root.replaceChildren(head,progress,section);
   if(!state.slots.length){root.append(empty("No medications scheduled","There are no schedule entries for this date."));syncClock();return;}
   const pending=state.slots.filter(s=>!recorded(s.id,state.day));
   if(!pending.length){root.append(empty("No doses left to record today","Confirmed doses are in Records.","check"));syncClock();return;}
@@ -339,7 +367,7 @@ async function loadNotes(){
   if(ex.status===401){signout("Your session expired. Sign in again.");return;}
   state.noteStatus="error";
  }
- if(state.route==="notes")render();
+ if(state.route==="notes"||state.route==="today"&&state.load==="ready")render();
 }
 function renderNotes(root){
  const form=el("form","card note-form");
