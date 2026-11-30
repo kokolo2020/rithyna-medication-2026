@@ -95,3 +95,29 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .deleted-records{padding:12px;margin-top:14px}
 .deleted-records summary{cursor:pointer;font-weight:750;min-height:32px;color:var(--deep)}
 .deleted-entry{padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+
+.care-plan-card{margin-top:14px;padding:15px}
+.care-plan-card h2,.care-plan-card h3,.care-plan-card p{margin:4px 0}
+.care-plan-card .eyebrow{color:var(--deep)}
+.care-plan-rows{list-style:none;padding:0;margin:10px 0 0}
+.care-plan-rows li{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:9px 0;border-top:1px solid var(--line)}
+.care-plan-rows small{display:block}
+.plan-hours{font-size:.85rem;font-weight:700;text-align:right;font-variant-numeric:tabular-nums}
+.plan-only{font-size:.8rem}
+.calendar-month-head{display:flex;justify-content:space-between;align-items:center;gap:7px}
+.calendar-month-head .button{font-size:1.4rem;padding:3px 12px;min-width:44px}
+.calendar-month-head h2{font-size:1.1rem;text-align:center}
+.month-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin-top:10px}
+.weekday{text-align:center;color:var(--muted);font-size:.68rem}
+.day-cell{min-height:44px;flex-direction:column;gap:1px;padding:2px;border-radius:8px;font-variant-numeric:tabular-nums}
+.day-cell[aria-pressed="true"]{background:var(--deep);color:white;border-color:var(--deep)}
+.plan-dot{width:4px;height:4px;background:currentColor;border-radius:50%}
+.calendar-day-details{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+@media(max-width:480px){#mobile-nav button{flex-direction:column;gap:4px;font-size:.72rem;padding-inline:4px}.care-plan-card{padding:12px}}
+.progress-event-clock{align-self:start}
+.record-title-line{display:flex;align-items:center;gap:4px 8px;flex-wrap:wrap}
+.progress-event-head{align-items:center}
+.record-amend-actions{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:3px;margin:0}
+.record-amend-icon{border-color:transparent;background:transparent;color:var(--muted);min-height:44px;width:44px}
+.record-amend-icon .icon{width:1rem;height:1rem}
+.record-amend-icon:hover{background:var(--lav);color:var(--deep)}

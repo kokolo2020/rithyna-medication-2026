@@ -4,7 +4,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
   ["login", "POST"], ["session", "GET"], ["schedule", "GET"],
-  ["history", "GET"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["add-note","POST"]
+  ["history", "GET"], ["calendar","GET"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["add-note","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
 const bangkokDay = (instant) => {
@@ -163,6 +163,23 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
 
       if (action === "session") return respond(200, {member:actor,...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),
         ...(amendmentsEnabled&&lookup.scheduleAdmin?{amendmentsEnabled:true}:{})});
+      if(action==="calendar"){
+        if(!liveOwner||!lookup.scheduleAdmin)return forbidden();
+        const month=url.searchParams.get("date");
+        if(!realDate(month)||month.slice(8)!=="01"||month>"2099-12-01")
+          return bodyInvalid("Choose a valid calendar month.");
+        const end=new Date(month+"T00:00:00Z");end.setUTCMonth(end.getUTCMonth()+1);
+        const tomorrow=bangkokDay(new Date(clock()+86400000));
+        const fields="day,kind,label,starts,ends";
+        const criteria="select="+fields+"&day=gte."+month+"&day=lt."+end.toISOString().slice(0,10)+"&order=day.asc,starts.asc.nullslast,id.asc&limit=150";
+        const [rows,next]=await Promise.all([
+          upstream("/rest/v1/care_calendar_plans?"+criteria,{token}),
+          upstream("/rest/v1/care_calendar_plans?select="+fields+"&day=eq."+tomorrow+"&order=starts.asc.nullslast,id.asc&limit=24",{token})
+        ]);
+        if(!rows.ok||!next.ok||!Array.isArray(rows.data)||!Array.isArray(next.data))return unavailable();
+        const clean=z=>({day:z.day,kind:z.kind,label:z.label,starts:z.starts?.slice(0,5)??null,ends:z.ends?.slice(0,5)??null});
+        return respond(200,{month,tomorrow,events:rows.data.map(clean),tomorrowEvents:next.data.map(clean)});
+      }
       if(action==="amend-record"){
         if(!amendmentsEnabled||!lookup.scheduleAdmin)return forbidden();
         const {kind,id,revision,operation,date,time,text,reason}=await readBody(request)||{};

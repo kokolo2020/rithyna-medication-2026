@@ -2,7 +2,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const state = {
-  token:null, member:null, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", route:"today",
+  token:null, member:null, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, route:"today",
   load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteMedName:"", noteMedAmount:"", noteMedOpen:false, noteWhen:null, noteRetry:null, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
 };
 const tz = "Asia/Bangkok";
@@ -60,7 +60,7 @@ async function api(action,{method="GET",data,token=state.token,date}={}) {
 function signout(message="") {
  if(loginParent&&!loginForm.parentNode)loginParent.append(loginForm);
  clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
- state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
+ state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
  if($("record-dialog").open)$("record-dialog").close();
  $("record-dialog").replaceChildren();$("workspace").replaceChildren();$("password").value="";
  $("login-error").textContent="";$("login-error").hidden=true;
@@ -68,7 +68,8 @@ function signout(message="") {
 }
 function shell(){
  const ready=!!state.member;
- for(const n of document.querySelectorAll('[data-route="notes"]'))n.hidden=!state.scheduleAdmin;
+ for(const routeName of ["notes","calendar"])
+  for(const n of document.querySelectorAll('[data-route="'+routeName+'"]'))n.hidden=!state.scheduleAdmin;
  $("app-shell").classList.toggle("signed",ready);$("app-shell").classList.toggle("collapsed",state.collapsed);
  for(const id of ["sidebar","toggle-nav","session-nav","mobile-nav","workspace"])$(id).hidden=!ready;
  $("signin").hidden=ready;
@@ -81,7 +82,7 @@ function shell(){
  const toggle=$("toggle-nav");
  toggle.setAttribute("aria-expanded",String(!state.collapsed));toggle.setAttribute("aria-label",state.collapsed?"Show menu":"Hide menu");toggle.title=state.collapsed?"Show menu":"Hide menu";
 }
-function route(to){if(!state.member||(!["today","records","progress"].includes(to)&&!(state.scheduleAdmin&&to==="notes")))return;state.route=to;render();if(to==="notes"||to==="progress")void loadNotes();window.scrollTo(0,0);}
+function route(to){if(!state.member||(!["today","records","progress"].includes(to)&&!(state.scheduleAdmin&&["notes","calendar"].includes(to))))return;state.route=to;render();if(to==="notes"||to==="progress")void loadNotes();if(to==="calendar")void loadCalendar();window.scrollTo(0,0);}
 function dataShape(data,key){if(!Array.isArray(data?.[key]))throw new ApiError(502,"invalid_response");return data[key];}
 async function loadCare({silent=false}={}){
  if(!state.member)return false;
@@ -192,9 +193,9 @@ function dayProgress(){
    el("div","progress-event-clock",el("time","",e.time||"Time unavailable"),
     isNote?null:el("small","muted",e.scheduled?"Scheduled":"Given")),
    el("div","progress-event-copy",el("div","progress-event-head",el("strong","",title),
-     el("span","progress-type",badge)),isNote?el("p","entry-note",val(r.text)):medList(r.items),
+     el("span","progress-type",badge),amendmentActions(r,isNote?"note":"dose")),isNote?el("p","entry-note",val(r.text)):medList(r.items),
      e.scheduled?el("p","meta","Recorded time given: "+(hm(r.actualTime)||"Time unavailable")):null,
-     isNote?null:confirmationDetails(r),amendmentAudit(r),amendmentActions(r,isNote?"note":"dose"))));
+     isNote?null:confirmationDetails(r),amendmentAudit(r))));
  }
  const noteProblem=state.scheduleAdmin&&state.noteStatus==="error"?el("p","muted","Today’s notes couldn’t load. Tap Refresh to try again."):null;
  const noteLoading=state.scheduleAdmin&&(state.noteStatus==="idle"||state.noteStatus==="loading")?el("p","muted","Loading today’s notes…"):null;
@@ -212,6 +213,7 @@ function render(){
   if(n.dataset.route===state.route||(state.route==="progress"&&n.dataset.route==="today"))n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");
  }
  const root=$("workspace");
+ if(state.route==="calendar"&&state.scheduleAdmin)return;
  if(state.route==="notes"&&state.scheduleAdmin){renderNotes(root);return;}
  if(state.route==="progress"){
   root.replaceChildren(hero("Today’s progress",showDate(state.day||now().day)),
@@ -309,9 +311,9 @@ function groupedHistory(rows){
    el("span","history-day-count",group.length+(group.length===1?" entry":" entries")));
   const list=el("div","entries history-entry-list");
   for(const e of group){
-   const body=el("div","",el("h3","",val(e.slotLabel,"Scheduled dose")),el("time","",hm(e.actualTime)||"Time unavailable"),
+   const body=el("div","",el("div","record-title-line",el("h3","",val(e.slotLabel,"Scheduled dose")),amendmentActions(e,"dose")),el("time","",hm(e.actualTime)||"Time unavailable"),
      el("p","meta","Scheduled: "+showDate(e.scheduledDate)+(hm(e.scheduledTime)?" · "+hm(e.scheduledTime):"")),medList(e.items),
-     confirmationDetails(e),e.note?el("p","entry-note",val(e.note)):null,amendmentAudit(e),amendmentActions(e,"dose"));
+     confirmationDetails(e),e.note?el("p","entry-note",val(e.note)):null,amendmentAudit(e));
    list.append(el("article","card entry",tile("history"),body,status(true,"Given")));
   }
   section.append(heading,list);wrapper.append(section);
@@ -400,14 +402,84 @@ function renderNotes(root){
  else if(state.noteStatus==="error")list.append(empty("Notes could not load","Use Refresh notes to try again.","note"));
  else if(!state.notes.some(n=>!n.voided))list.append(empty("No care notes yet","Your notes will appear here.","note"));
  else for(const item of state.notes.filter(n=>!n.voided))list.append(el("article","card entry",tile("note"),el("div","",
+   el("div","record-title-line",el("strong","","Care note"),amendmentActions(item,"note")),
    el("p","meta",(item.occurredAt?"Happened ":"Saved ")+noteStamp(item.occurredAt||item.createdAt)),el("p","entry-note",item.text),
-   item.occurredAt?el("small","muted","Saved "+noteStamp(item.createdAt)):null,amendmentAudit(item),amendmentActions(item,"note"))));
+   item.occurredAt?el("small","muted","Saved "+noteStamp(item.createdAt)):null,amendmentAudit(item))));
  root.replaceChildren(hero("Care Notes","Daily updates and observations"),form,
    el("div","section-head",el("h2","","Saved notes"),button("Refresh notes","refresh","button",()=>void loadNotes())),list);
  const archive=amendmentArchive(state.notes,"note");if(archive)root.append(archive);
  syncClock();
 }
 
+function dayOffset(day,amount){
+ return new Date(Date.parse(day+"T00:00:00Z")+amount*86400000).toISOString().slice(0,10);
+}
+const planTypes={nurse:"Nurse",pt:"Physical therapy",ot:"Occupational therapy",appointment:"Appointment"};
+function planRows(rows,emptyText){
+ if(!rows.length)return el("p","muted",emptyText);
+ const list=el("ul","care-plan-rows");
+ for(const row of rows)list.append(el("li","",el("div","",el("strong","",val(row.label,"Unnamed plan")),
+  el("small","muted",planTypes[row.kind]||"Plan")),el("span","plan-hours",hm(row.starts)?
+  hm(row.starts)+(hm(row.ends)?"–"+hm(row.ends):""):"Hours not provided")));
+ return list;
+}
+async function loadCalendar(month){
+ if(!state.scheduleAdmin||state.route!=="calendar")return;
+ const root=$("workspace"),v=state.version,r=++state.calendarRead;
+ const current=()=>v===state.version&&r===state.calendarRead&&state.route==="calendar";
+ const guess=dayOffset(now().day,1);
+ const show=month||state.calendarMonth||guess.slice(0,7)+"-01";
+ const banner=hero("Care calendar","Nurse shifts and appointments · Bangkok time");
+ const tomorrowBox=el("section","card care-plan-card");
+ const gridCard=el("section","card care-plan-card");
+ root.replaceChildren(banner,tomorrowBox,gridCard);
+ tomorrowBox.append(el("h2","","Tomorrow"),el("p","muted","Loading coverage…"));
+ syncClock();
+ try{
+  const data=await api("calendar",{date:show});
+  if(!current())return;
+  if(data.month!==show||!/^\d{4}-\d{2}-\d{2}$/.test(data.tomorrow))throw new ApiError(502);
+  const events=dataShape(data,"events"),next=dataShape(data,"tomorrowEvents");
+  state.calendarMonth=show;
+  tomorrowBox.replaceChildren(el("p","eyebrow","","TOMORROW"),el("h2","","Who’s coming"),
+   el("p","muted",showDate(data.tomorrow)),
+   planRows(next,"No nurse or appointment listed."),
+   el("p","muted plan-only","Planned schedule only. Check-ins and alerts aren’t active."));
+  const start=new Date(show+"T00:00:00Z"), labelMonth=new Intl.DateTimeFormat("en-GB",{month:"long",year:"numeric",timeZone:"UTC"});
+  const nextMonth=delta=>new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+delta,1)).toISOString().slice(0,10);
+  const prev=button("‹",null,"button",()=>void loadCalendar(nextMonth(-1)));
+  const forward=button("›",null,"button",()=>void loadCalendar(nextMonth(1)));
+  prev.setAttribute("aria-label","Previous month");forward.setAttribute("aria-label","Next month");
+  prev.disabled=show<="2000-01-01";forward.disabled=show>="2099-12-01";
+  const grid=el("div","month-grid"), details=el("div","calendar-day-details");
+  const count=new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,0)).getUTCDate();
+  const cells=[];
+  for(const name of ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"])grid.append(el("span","weekday",name));
+  for(let i=0;i<(start.getUTCDay()+6)%7;i++)grid.append(el("span","month-gap"));
+  const renderDay=day=>{
+   state.calendarSelected=day;
+   for(const [cell,iso] of cells)cell.setAttribute("aria-pressed",String(iso===day));
+   details.replaceChildren(el("h3","",showDate(day)),planRows(events.filter(x=>x.day===day),"No shift or appointment listed."));
+  };
+  for(let k=0;k<count;k++){
+   const day=dayOffset(show,k),filled=events.some(x=>x.day===day);
+   const cell=button(String(k+1),null,"button day-cell"+(filled?" has-plan":""),()=>renderDay(day));
+   cell.setAttribute("aria-label",showDate(day)+(filled?", plans listed":", no plans listed"));
+   if(filled)cell.append(el("span","plan-dot"));
+   cells.push([cell,day]);grid.append(cell);
+  }
+  const initial=state.calendarSelected.startsWith(show.slice(0,7))?state.calendarSelected:
+    data.tomorrow.startsWith(show.slice(0,7))?data.tomorrow:show;
+  gridCard.append(el("div","calendar-month-head",prev,el("h2","",labelMonth.format(start)),forward),grid,details);
+  renderDay(initial);
+ }catch(e){
+  if(!current())return;
+  if(e.status===401){signout("Your session expired. Sign in again.");return;}
+  tomorrowBox.replaceChildren(el("h2","","Calendar unavailable"),el("p","muted","No coverage has been inferred."),
+   button("Retry","refresh","button",()=>void loadCalendar(show)));
+  gridCard.hidden=true;
+ }
+}
 function amendmentAudit(row){
  if(!row.revision)return null;
  return el("div","record-audit",el("p","meta",(row.voided?"Deleted by ":"Edited by ")+val(row.amendedBy,"Unknown")+
@@ -415,8 +487,11 @@ function amendmentAudit(row){
 }
 function amendmentActions(row,kind){
  if(!state.amendmentsEnabled||!Number.isInteger(row.revision)||row.voided)return null;
- return el("div","record-amend-actions",button("Edit","note","button",()=>editCareRecord(row,kind,"edit")),
-  button("Delete",null,"button",()=>editCareRecord(row,kind,"void")));
+ const iconAction=(title,shape,operation)=>{
+  const control=button("",shape,"icon-button record-amend-icon",()=>editCareRecord(row,kind,operation));
+  control.setAttribute("aria-label",title);control.title=title;return control;
+ };
+ return el("span","record-amend-actions",iconAction("Edit","pencil","edit"),iconAction("Delete","trash","void"));
 }
 function amendmentArchive(rows,kind){
  const removed=rows.filter(r=>r.voided);

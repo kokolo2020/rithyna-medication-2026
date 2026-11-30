@@ -230,3 +230,24 @@ test("live schedule setup is limited to the configured parent with an admin clai
  assert.equal(calls.filter(c=>c.url.includes("/rpc/")).length,baseline);
  assert.equal((await handler(new Request(req("session").url.replace("ui.invalid","other.invalid")))).status,503);
 });
+
+test("calendar is owner-only and tomorrow is computed in Bangkok across a month boundary",async()=>{
+ const calls=[];
+ const transport=async(raw,opts)=>{
+  const u=new URL(raw);
+  if(u.pathname==="/auth/v1/user")return json({id:a,app_metadata:{icare_schedule_admin:true}});
+  if(u.pathname==="/rest/v1/care_members")return json([member("papa")]);
+  assert.equal(u.pathname,"/rest/v1/care_calendar_plans");
+  calls.push(u.searchParams.getAll("day"));
+  return json([{day:"2042-09-01",kind:"nurse",label:"Sample nurse",starts:"08:00:00",ends:"18:00:00"}]);
+ };
+ const clock=()=>Date.parse("2042-08-31T16:00:00Z");
+ const correct=createHandler({env:cfg,transport,clock,liveOwner:{id:a,email:"fixture@example.invalid"}});
+ const wrong=createHandler({env:cfg,transport,clock,liveOwner:{id:b,email:"fixture@example.invalid"}});
+ assert.equal((await correct(req("calendar&date=2042-08-01",{token:false}))).status,401);
+ assert.equal((await wrong(req("calendar&date=2042-08-01"))).status,403);
+ assert.equal((await correct(req("calendar&date=2042-08-03"))).status,400);
+ const data=await (await correct(req("calendar&date=2042-08-01"))).json();
+ assert.equal(data.tomorrow,"2042-09-01");assert.equal(data.tomorrowEvents[0].starts,"08:00");
+ assert.deepEqual(calls,[["gte.2042-08-01","lt.2042-09-01"],["eq.2042-09-01"]]);
+});
