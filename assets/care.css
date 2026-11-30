@@ -67,3 +67,11 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .progress-event.note .progress-type{color:var(--deep);background:var(--lav)}
 .progress-event .entry-note,.progress-event .meds{margin-top:4px}
 @media(max-width:420px){.day-progress-head>.button{grid-column:2;justify-self:start}.progress-event{gap:8px}}
+
+.history-days{display:grid;gap:10px}
+.history-day-summary{cursor:pointer;min-height:48px;padding:13px 15px;font-weight:750;color:var(--deep)}
+.history-day-summary::marker{color:var(--deep)}
+.history-day-date{margin-inline-start:4px}
+.history-day-count{float:right;font-size:.8rem;color:var(--muted);margin-inline-start:5px}
+.history-entry-list{border-top:1px solid var(--line);padding:10px;gap:8px;background:#faf8fe;border-radius:0 0 19px 19px}
+.history-entry-list .entry{box-shadow:none}
