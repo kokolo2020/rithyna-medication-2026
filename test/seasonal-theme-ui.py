@@ -50,6 +50,16 @@ with sync_playwright() as p:
             assert page.locator('#login-submit').evaluate('(e)=>getComputedStyle(e).backgroundColor') == color
             duration = page.locator('.welcome').evaluate("(e)=>getComputedStyle(e,'::after').animationDuration")
             assert duration == ('0s' if motion=='reduce' else '4s')
+            overlay = page.locator('.seasonal-overlay')
+            assert overlay.get_attribute('aria-hidden') == 'true'
+            assert overlay.evaluate('(e)=>getComputedStyle(e).pointerEvents') == 'none'
+            if motion == 'reduce':
+                expect(overlay).to_be_hidden()
+            else:
+                active_fx=page.locator('.seasonal-'+theme+' svg').first
+                props=active_fx.evaluate("""e=>{const s=getComputedStyle(e);return [s.animationName,s.animationDuration,s.animationIterationCount,s.pointerEvents]}""")
+                assert props == ['icare-edge-'+('flurry' if theme=='winter' else 'twinkle'),'4.1s','1','none']
+                expect(page.locator('.seasonal-'+('winter' if theme=='christmas' else 'christmas'))).to_be_hidden()
             assert page.locator('audio,video').count() == 0
         page.reload()
         expect(control).to_have_value('christmas')

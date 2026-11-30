@@ -13,6 +13,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
  <symbol id="heart" viewBox="0 0 24 24"><path d="M20.6 5a5 5 0 0 0-7.1 0L12 6.5 10.5 5a5 5 0 0 0-7.1 7.1l8.6 8.4 8.6-8.4a5 5 0 0 0 0-7.1Z"/><path d="M5.5 12h3l1.5-3 2.2 6 1.8-3h4"/></symbol>
  <symbol id="season-icon" viewBox="0 0 24 24"><path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 3 3-3M9 20l3-3 3 3M3.5 10l4 .5-.5-4M17 17.5l-.5-4 4 .5M3.5 14l4-.5-.5 4M17 6.5l-.5 4 4-.5"/></symbol>
+ <symbol id="season-spark" viewBox="0 0 24 24"><path d="M12 1.5 14.4 9.6 22.5 12 14.4 14.4 12 22.5 9.6 14.4 1.5 12 9.6 9.6Z"/></symbol>
  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></symbol>
  <symbol id="history" viewBox="0 0 24 24"><path d="M3 9a9 9 0 1 1 1.7 9.2M3 4v5h5m4-2v5l3 2"/></symbol>
  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 22s8-3 8-11V5l-8-3-8 3v6c0 8 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></symbol>
@@ -30,11 +31,33 @@
  <symbol id="menu" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16m6-11-3 3 3 3"/></symbol>
  <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5m-4-2a8 8 0 0 1 13-4l2 2M4 16l2 2a8 8 0 0 0 13-4"/></symbol>
 </svg>
+<div class="seasonal-overlay" aria-hidden="true">
+ <div class="seasonal-winter">
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-icon"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-icon"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-icon"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-icon"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-icon"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-icon"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-icon"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-icon"></use></svg>
+ </div>
+ <div class="seasonal-christmas">
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-spark"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-spark"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-spark"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-spark"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-spark"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-spark"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-spark"></use></svg>
+  <svg viewBox="0 0 24 24" focusable="false"><use href="#season-spark"></use></svg>
+ </div>
+</div>
 <div id="app-shell" class="shell">
 <header class="top">
  <div class="top-brand"><button id="toggle-nav" class="icon-button hide-mobile" type="button" aria-label="Hide menu" aria-controls="sidebar" aria-expanded="true" hidden><svg class="icon" aria-hidden="true"><use href="#menu"></use></svg></button>
  <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#heart"></use></svg></span>
- <div class="brand-type"><strong>iCare</strong><span>v12 · Test workspace</span></div></div>
+ <div class="brand-type"><strong>iCare</strong><span>v13 · Test workspace</span></div></div>
  <div class="top-tools">
   <label class="theme-picker">
    <svg class="icon" aria-hidden="true"><use href="#season-icon"></use></svg><span aria-hidden="true">Theme</span>

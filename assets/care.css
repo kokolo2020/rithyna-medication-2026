@@ -235,3 +235,33 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 @media(prefers-reduced-motion:reduce){
  :is([data-care-theme="winter"],[data-care-theme="christmas"]) :is(.hero,.welcome)::after{animation:none;transform:none}
 }
+
+/* A quiet, one-shot flourish in the screen gutters, away from reading and tap targets. */
+.seasonal-overlay{position:fixed;inset:max(76px,env(safe-area-inset-top)) 0 max(76px,env(safe-area-inset-bottom));z-index:3;overflow:hidden;pointer-events:none;contain:layout paint}
+.seasonal-overlay>div{display:none;position:absolute;inset:0}
+[data-care-theme="winter"] .seasonal-winter,[data-care-theme="christmas"] .seasonal-christmas{display:block}
+.seasonal-overlay svg{position:absolute;top:var(--y);left:var(--x);width:var(--w);height:var(--w);opacity:0;pointer-events:none}
+.seasonal-overlay svg:nth-child(1){--y:7%;--x:clamp(3px,1.3vw,25px);--w:16px;--delay:.05s;--drift:7px}
+.seasonal-overlay svg:nth-child(2){--y:24%;--x:calc(100% - clamp(18px,3vw,52px));--w:14px;--delay:.42s;--drift:-8px}
+.seasonal-overlay svg:nth-child(3){--y:46%;--x:clamp(2px,1.7vw,28px);--w:12px;--delay:.22s;--drift:5px}
+.seasonal-overlay svg:nth-child(4){--y:62%;--x:calc(100% - clamp(19px,2.5vw,42px));--w:17px;--delay:.55s;--drift:-6px}
+.seasonal-overlay svg:nth-child(5){--y:74%;--x:clamp(3px,1.4vw,20px);--w:13px;--delay:.35s;--drift:5px}
+.seasonal-overlay svg:nth-child(6){--y:6%;--x:calc(100% - clamp(17px,1.7vw,34px));--w:11px;--delay:.70s;--drift:-4px}
+.seasonal-overlay svg:nth-child(7){--y:35%;--x:clamp(12px,2.9vw,50px);--w:10px;--delay:.60s;--drift:9px}
+.seasonal-overlay svg:nth-child(8){--y:83%;--x:calc(100% - clamp(16px,3.8vw,64px));--w:11px;--delay:.15s;--drift:-6px}
+.seasonal-winter svg{color:#5185ac;stroke:currentColor;stroke-width:1.6;fill:none;stroke-linecap:round;stroke-linejoin:round;animation:icare-edge-flurry 4.1s var(--delay) linear 1 both}
+.seasonal-christmas svg{color:#ad761a;fill:currentColor;stroke:#fcecba;stroke-width:.9;animation:icare-edge-twinkle 4.1s var(--delay) ease-in-out 1 both}
+.seasonal-christmas svg:nth-child(3n){color:#397a62;stroke:#e9f5dc}
+.seasonal-christmas svg:nth-child(4n){color:#a24153;stroke:#ffe3dd}
+@keyframes icare-edge-flurry{
+ 0%{opacity:0;transform:translate3d(0,-19px,0) rotate(-12deg)}
+ 21%,62%{opacity:.64}
+ 100%{opacity:0;transform:translate3d(var(--drift),55px,0) rotate(38deg)}
+}
+@keyframes icare-edge-twinkle{
+ 0%,100%{opacity:0;transform:translate3d(0,7px,0) scale(.64)}
+ 24%,55%{opacity:.8;transform:translate3d(var(--drift),0,0) scale(1)}
+ 76%{opacity:.42;transform:translate3d(var(--drift),-8px,0) scale(.84)}
+}
+@media(max-width:460px){.seasonal-overlay svg:nth-child(n+7){display:none}}
+@media(prefers-reduced-motion:reduce){.seasonal-overlay{display:none}}
