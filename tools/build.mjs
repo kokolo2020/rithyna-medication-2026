@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile, readdir } from 'node:fs/promises';
 const root = new URL('../', import.meta.url);
 const output = new URL('public/', root);
-const assets = ['index.html','assets/care.css','assets/care.js'];
+const assets = ['index.html','assets/care.css','assets/care.js','assets/qrcode-4445225.mjs'];
 await mkdir(new URL('assets/',output), { recursive:true });
-for (const [folder, allowed] of [['',new Set(['assets','index.html'])],['assets/',new Set(['care.css','care.js'])]]) {
+for (const [folder, allowed] of [['',new Set(['assets','index.html'])],['assets/',new Set(['care.css','care.js','qrcode-4445225.mjs'])]]) {
   for (const existing of await readdir(new URL(folder,output), {withFileTypes:true})) {
     if (!allowed.has(existing.name) || (existing.name==='assets' ? !existing.isDirectory() : !existing.isFile())) {
       throw Error('Unexpected item in public output: '+folder+existing.name);
@@ -17,7 +17,7 @@ for(const name of assets){
   let content=await readFile(new URL(name,root),"utf8");
   if(name==="index.html" && process.env.ICARE_BUILD_LIVE==="true")content=content
     .replace("iCare · Sign-in test","iCare · Private care workspace")
-    .replace("v16 · Test workspace","v16 · Private workspace")
+    .replace("v17 · Test workspace","v17 · Private workspace")
     .replace("Test workspace only. Use your test name and PIN. Do not enter real care information.","Sign in with your private name and PIN. Automatic reminders are not enabled.");
   if(name==="index.html" && process.env.ICARE_BUILD_LIVE==="true")
     content=content.replace('id="staff-role-field" hidden','id="staff-role-field"')

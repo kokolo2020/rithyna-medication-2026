@@ -291,3 +291,6 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .message-row-tools{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .message-row-tools .message-delete{min-width:44px;min-height:44px;color:#9b3350;background:transparent;border-color:transparent}
 .message-row-tools .message-delete:hover,.message-row-tools .message-delete:focus-visible{background:#f8e9eb}
+.nurse-qr-wrap{margin:8px 0;display:grid;justify-items:center;gap:6px;text-align:center}
+.nurse-link-qr{display:block;width:min(100%,208px);height:auto;background:#fff;image-rendering:pixelated}
+.nurse-qr-wrap figcaption{font-size:.85rem}

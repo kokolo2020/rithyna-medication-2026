@@ -734,6 +734,22 @@ async function loadDirectory(){
   list.replaceChildren(el("p","error","The care team could not load."),button("Retry","refresh","button",()=>void loadDirectory()));
  }
 }
+async function nurseQrCanvas(link){
+ const {default:generator}=await import("./qrcode-4445225.mjs");
+ const qr=generator(0,"M");qr.addData(link,"Byte");qr.make();
+ const count=qr.getModuleCount(),quiet=4,scale=8;
+ const canvas=el("canvas","nurse-link-qr");
+ canvas.setAttribute("role","img");
+ canvas.setAttribute("aria-label","QR code for the private nurse sign-in link");
+ canvas.width=canvas.height=(count+quiet*2)*scale;
+ const c=canvas.getContext("2d");
+ if(!c)throw Error("Unable to draw QR code");
+ c.fillStyle="#fff";c.fillRect(0,0,canvas.width,canvas.height);
+ c.fillStyle="#121212";
+ for(let row=0;row<count;row++)for(let col=0;col<count;col++)
+  if(qr.isDark(row,col))c.fillRect((col+quiet)*scale,(row+quiet)*scale,scale,scale);
+ return canvas;
+}
 async function openStaffLink(){
  if(!state.staffPinAdmin)return;
  const dialog=$("record-dialog"),v=state.version;
@@ -753,10 +769,15 @@ async function openStaffLink(){
   void get(true);
  });
  rotate.disabled=true;
+ const qrArea=el("figure","nurse-qr-wrap");qrArea.hidden=true;
+ let qrTicket=0;
  const panel=el("div","note-gallery-panel",title,el("p","muted","Share only with your nurses. The link lists all active nurses. Nurses need their own PIN to sign in."),
-  label("Nurse link","person",field),msg,el("div","actions",copy,open,rotate,button("Close",null,"button",()=>dialog.close())));
+  qrArea,label("Nurse link","person",field),msg,el("div","actions",copy,open,rotate,button("Close",null,"button",()=>dialog.close())));
  dialog.replaceChildren(panel);dialog.showModal();
+ dialog.addEventListener("close",()=>{if(dialog.contains(panel)){qrTicket++;dialog.replaceChildren();}},{once:true});
  async function get(rotateLink){
+  const ticket=++qrTicket;
+  qrArea.hidden=true;qrArea.replaceChildren();field.value="";
   copy.disabled=rotate.disabled=true;open.hidden=true;
   try{
    const data=await api("make-staff-picker",{method:"POST",data:{rotate:rotateLink}});
@@ -766,6 +787,13 @@ async function openStaffLink(){
    open.href=field.value;open.hidden=false;
    msg.textContent=rotateLink?"New link ready. The old name picker no longer works.":"Copy this link to share it.";
    copy.disabled=rotate.disabled=false;rotate.dataset.confirm="";
+   const link=field.value;
+   try{
+    const canvas=await nurseQrCanvas(link);
+    if(v!==state.version||ticket!==qrTicket||!dialog.open||!dialog.contains(panel)||field.value!==link)return;
+    qrArea.replaceChildren(canvas,el("figcaption","muted","Scan with your phone camera, select your name, and enter your PIN."));
+    qrArea.hidden=false;
+   }catch{}
   }catch(e){
    if(v!==state.version)return;
    if(e.status===401){signout("Your session expired. Sign in again.");return;}
