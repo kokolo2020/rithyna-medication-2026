@@ -121,3 +121,8 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .record-amend-icon{border-color:transparent;background:transparent;color:var(--muted);min-height:44px;width:44px}
 .record-amend-icon .icon{width:1rem;height:1rem}
 .record-amend-icon:hover{background:var(--lav);color:var(--deep)}
+.care-plan-rows .plan-nurse{display:flex;align-items:center;gap:9px;flex-wrap:wrap;min-width:0}
+.nurse-avatar{display:inline-flex;flex:0 0 42px}
+.nurse-portrait{display:grid;place-items:center;width:42px;height:42px;border-radius:50%;object-fit:cover}
+.nurse-portrait.initials{background:var(--lav);color:var(--deep);font-weight:800;font-size:.82rem}
+.plan-nurse .icon-button{flex:none}

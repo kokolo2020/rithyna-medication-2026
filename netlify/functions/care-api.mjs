@@ -4,7 +4,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
   ["login", "POST"], ["session", "GET"], ["schedule", "GET"],
-  ["history", "GET"], ["calendar","GET"], ["directory","GET"], ["save-directory","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["add-note","POST"]
+  ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["add-note","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
 const bangkokDay = (instant) => {
@@ -83,14 +83,14 @@ function entry(row) {
   };
 }
 
-async function readBody(request) {
+async function readBody(request, maxBody=MAX_BODY) {
   const contentType = request.headers.get("content-type") || "";
   if (!/^application\/json(?:\s*;|$)/i.test(contentType)) return null;
   const len = Number(request.headers.get("content-length") || 0);
-  if (len > MAX_BODY) return null;
+  if (len > maxBody) return null;
   try {
     const raw = await request.text();
-    if (Buffer.byteLength(raw) > MAX_BODY) return null;
+    if (Buffer.byteLength(raw) > maxBody) return null;
     const body = JSON.parse(raw);
     return body && typeof body === "object" && !Array.isArray(body) ? body : null;
   } catch { return null; }
@@ -189,6 +189,26 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
           return fail(409,"This listing changed. Refresh before trying again.","directory_conflict");
         if(!result.ok||!Array.isArray(result.data)||result.data.length!==1)return unavailable();
         return respond(adding?201:200,{person:clean(result.data[0])});
+      }
+      if(action==="calendar-photo"||action==="save-calendar-photo"){
+        if(!liveOwner||!lookup.scheduleAdmin)return forbidden();
+        const save=action==="save-calendar-photo", body=save?await readBody(request,27000):null;
+        const name=save?body?.name:url.searchParams.get("name");
+        const key=typeof name==="string"?name.trim().toLowerCase():"";
+        if(!key||Array.from(key).length>120||/[\x00-\x1f\x7f]/.test(key))return bodyInvalid("Check the nurse name.");
+        const base="/rest/v1/care_calendar_portraits";
+        if(save){
+          const jpeg=body?.jpeg;
+          if(jpeg!==null&&(typeof jpeg!=="string"||jpeg.length<20||jpeg.length>24000||!/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(jpeg)||jpeg.length%4!==0))
+            return bodyInvalid("Choose a small JPEG portrait.");
+          const r=await upstream(base+"?on_conflict=team_id,nurse_key",{token,prefer:"resolution=merge-duplicates,return=minimal",body:{nurse_key:key,jpeg}});
+          if(r.status===401)return unauthenticated();
+          return r.ok?respond(200,{saved:true}):unavailable();
+        }
+        const params=new URLSearchParams({select:"jpeg",nurse_key:"eq."+key,limit:"1"});
+        const r=await upstream(base+"?"+params,{token});
+        if(r.status===401)return unauthenticated();
+        return r.ok&&Array.isArray(r.data)?respond(200,{jpeg:r.data[0]?.jpeg??null}):unavailable();
       }
       if(action==="calendar"){
         if(!liveOwner||!lookup.scheduleAdmin)return forbidden();

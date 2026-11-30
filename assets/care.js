@@ -2,7 +2,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const state = {
-  token:null, member:null, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, teamRead:0, route:"today",
+  token:null, member:null, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, calendarDay:"", calendarLoading:false, teamRead:0, route:"today",
   load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteMedName:"", noteMedAmount:"", noteMedOpen:false, noteWhen:null, noteRetry:null, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
 };
 const tz = "Asia/Bangkok";
@@ -46,8 +46,8 @@ function say(message="",problem=false) {
 class ApiError extends Error {
  constructor(status,code=""){super("Request failed");this.status=status;this.code=code;}
 }
-async function api(action,{method="GET",data,token=state.token,date}={}) {
- const q = new URLSearchParams({action}); if(date)q.set("date",date);
+async function api(action,{method="GET",data,token=state.token,date,name}={}) {
+ const q = new URLSearchParams({action}); if(date)q.set("date",date); if(name)q.set("name",name);
  const headers={"Accept":"application/json"}; if(data)headers["Content-Type"]="application/json";
  if(token)headers.Authorization="Bearer "+token;
  let r;
@@ -60,7 +60,7 @@ async function api(action,{method="GET",data,token=state.token,date}={}) {
 function signout(message="") {
  if(loginParent&&!loginForm.parentNode)loginParent.append(loginForm);
  clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
- state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.teamRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
+ state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.calendarDay="";state.calendarLoading=false;state.teamRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
  if($("record-dialog").open)$("record-dialog").close();
  $("record-dialog").replaceChildren();$("workspace").replaceChildren();$("password").value="";
  $("login-error").textContent="";$("login-error").hidden=true;
@@ -415,19 +415,87 @@ function dayOffset(day,amount){
  return new Date(Date.parse(day+"T00:00:00Z")+amount*86400000).toISOString().slice(0,10);
 }
 const planTypes={nurse:"Nurse",pt:"Physical therapy",ot:"Occupational therapy",appointment:"Appointment"};
-function planRows(rows,emptyText){
+function portraitImage(name,jpeg){
+ const initials=name.trim().split(/\s+/).slice(0,2).map(w=>Array.from(w)[0]||"").join("").toLocaleUpperCase();
+ if(jpeg&&/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(jpeg)&&jpeg.length<=24000){
+  const im=el("img","nurse-portrait");im.alt="";im.src="data:image/jpeg;base64,"+jpeg;return im;
+ }
+ return el("span","nurse-portrait initials",initials||"?");
+}
+function planRows(rows,emptyText,{portraits=true}={}){
  if(!rows.length)return el("p","muted",emptyText);
  const list=el("ul","care-plan-rows");
- for(const row of rows)list.append(el("li","",el("div","",el("strong","",val(row.label,"Unnamed plan")),
-  el("small","muted",planTypes[row.kind]||"Plan")),el("span","plan-hours",hm(row.starts)?
-  hm(row.starts)+(hm(row.ends)?"–"+hm(row.ends):""):"Hours not provided")));
+ for(const row of rows){
+  const name=val(row.label,"Unnamed plan"),title=el("div","",el("strong","",name),el("small","muted",planTypes[row.kind]||"Plan"));
+  let lead=title;
+  if(row.kind==="nurse"&&portraits){
+   const avatar=el("span","nurse-avatar",portraitImage(name));
+   const photo=button("","pencil","icon-button",()=>openCalendarPhoto(name,avatar.dataset.hasPhoto==="yes"));
+   photo.setAttribute("aria-label","Edit nurse photo for "+name);
+   lead=el("div","plan-nurse",avatar,title,photo);
+   const v=state.version;
+   void api("calendar-photo",{name}).then(({jpeg})=>{
+    if(v!==state.version||state.route!=="calendar")return;
+    if(jpeg){avatar.replaceChildren(portraitImage(name,jpeg));avatar.dataset.hasPhoto="yes";}
+   }).catch(()=>{});
+  }
+  list.append(el("li","",lead,el("span","plan-hours",hm(row.starts)?
+   hm(row.starts)+(hm(row.ends)?"–"+hm(row.ends):""):"Hours not provided")));
+ }
  return list;
+}
+async function calendarJpeg(file){
+ if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>12000000)
+  throw Error("Choose a JPEG, PNG, or WebP image under 12 MB.");
+ const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});
+ const im=await new Promise((resolve,reject)=>{const pic=new Image();pic.onload=()=>resolve(pic);pic.onerror=reject;pic.src=data;});
+ const side=Math.min(im.naturalWidth,im.naturalHeight);
+ if(!side)throw Error("Choose a readable image.");
+ const out=document.createElement("canvas");out.width=128;out.height=128;
+ const ctx=out.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,128,128);
+ ctx.drawImage(im,(im.naturalWidth-side)/2,(im.naturalHeight-side)/2,side,side,0,0,128,128);
+ return out.toDataURL("image/jpeg",0.84).split(",")[1];
+}
+function openCalendarPhoto(name,hasPhoto){
+ const dialog=$("record-dialog"),v=state.version;
+ if(dialog.open||state.route!=="calendar"||!state.scheduleAdmin)return;
+ const title=el("h2","","Nurse photo");title.id="record-title";
+ const file=input("file","calendar-portrait");file.accept="image/jpeg,image/png,image/webp";
+ const error=el("p","error");error.setAttribute("role","alert");error.hidden=true;
+ const save=el("button","button primary","Save photo");save.type="submit";
+ const cancel=button("Cancel",null,"button",()=>dialog.close());
+ let busy=false;
+ const change=async remove=>{
+  if(busy)return;
+  busy=true;save.disabled=true;error.hidden=true;
+  try{
+   let jpeg=null;
+   if(!remove)try{jpeg=await calendarJpeg(file.files[0]);}
+   catch(e){throw new ApiError(400,e.message||"Choose a readable image.");}
+   if(v!==state.version||!dialog.open)return;
+   const out=await api("save-calendar-photo",{method:"POST",data:{name,jpeg}});
+   if(v!==state.version)return;
+   if(!out.saved)throw new ApiError(502);
+   dialog.close();say(remove?"Nurse photo removed.":"Nurse photo saved.");void loadCalendar();
+  }catch(e){
+   if(v!==state.version)return;
+   if(e.status===401){signout("Your session expired. Sign in again.");return;}
+   error.textContent=e.status===400?e.code||"Check the image.":"The change could not be verified. Refresh Calendar before retrying.";
+   error.hidden=false;
+  }finally{busy=false;save.disabled=false;}
+ };
+ const remove=hasPhoto?button("Remove photo","trash","button",()=>void change(true)):null;
+ const form=el("form","",title,el("p","",name),el("p","muted","Private photo. It will appear on calendar shifts with this nurse name."),
+  label("Choose photo","person",file),error,el("div","actions",cancel,remove,save));
+ form.addEventListener("submit",e=>{e.preventDefault();void change(false);});
+ dialog.replaceChildren(form);dialog.showModal();
 }
 async function loadCalendar(month){
  if(!state.scheduleAdmin||state.route!=="calendar")return;
  const root=$("workspace"),v=state.version,r=++state.calendarRead;
  const current=()=>v===state.version&&r===state.calendarRead&&state.route==="calendar";
- const guess=dayOffset(now().day,1);
+ const requestDay=now().day,guess=dayOffset(requestDay,1);
+ state.calendarLoading=true;
  const show=month||state.calendarMonth||guess.slice(0,7)+"-01";
  const banner=hero("Care calendar","Nurse shifts and appointments · Bangkok time");
  const tomorrowBox=el("section","card care-plan-card");
@@ -441,6 +509,7 @@ async function loadCalendar(month){
   if(data.month!==show||!/^\d{4}-\d{2}-\d{2}$/.test(data.tomorrow))throw new ApiError(502);
   const events=dataShape(data,"events"),next=dataShape(data,"tomorrowEvents");
   state.calendarMonth=show;
+  state.calendarDay=dayOffset(data.tomorrow,-1);
   tomorrowBox.replaceChildren(el("p","eyebrow","","TOMORROW"),el("h2","","Who’s coming"),
    el("p","muted",showDate(data.tomorrow)),
    planRows(next,"No nurse or appointment listed."),
@@ -478,7 +547,8 @@ async function loadCalendar(month){
   tomorrowBox.replaceChildren(el("h2","","Calendar unavailable"),el("p","muted","No coverage has been inferred."),
    button("Retry","refresh","button",()=>void loadCalendar(show)));
   gridCard.hidden=true;
- }
+  state.calendarDay=requestDay;
+ }finally{if(v===state.version&&r===state.calendarRead)state.calendarLoading=false;}
 }
 const teamRoles={nurse:"Nurses",pt:"Physical therapists",ot:"Occupational therapists"};
 async function loadDirectory(){
@@ -884,10 +954,14 @@ for(const b of document.querySelectorAll("[data-route]"))b.addEventListener("cli
 $("toggle-nav").addEventListener("click",()=>{state.collapsed=!state.collapsed;shell();});
 setInterval(()=>{
  syncClock();
+ if(state.member&&state.route==="calendar"&&!state.calendarLoading&&state.calendarDay!==now().day&&!$("record-dialog").open)void loadCalendar();
  if(state.member&&state.load==="ready"&&state.day!==now().day&&!$("record-dialog").open)void loadCare();
 },15000);
 document.addEventListener("visibilitychange",()=>{
- if(state.member&&document.visibilityState==="visible")void loadCare();
+ if(state.member&&document.visibilityState==="visible"){
+  if(state.route==="calendar"&&!state.calendarLoading&&!$("record-dialog").open&&state.calendarDay!==now().day)void loadCalendar();
+  void loadCare();
+ }
 });
 window.addEventListener("pagehide",()=>{if(state.member)signout();});
 window.addEventListener("pageshow",event=>{if(event.persisted&&state.member)signout();});
