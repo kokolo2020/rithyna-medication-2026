@@ -107,7 +107,8 @@ async function run(role,quick="",roster=false){
  }
  if(role==="papa"){
   const count=calls.length;
-  findText(root.workspace,"Add medication time").emit("click");
+  findText(root.workspace,"Manage schedule").emit("click");
+  findText(dialog,"Add medication time").emit("click");
   assert(dialog.open);
   findText(dialog,"Open Care Notes instead").emit("click");await tick();
   assert(!dialog.open);
@@ -202,7 +203,8 @@ async function run(role,quick="",roster=false){
  assert.equal(field("scheduled-date").value,"2042-08-05");
  dialog.close();
  if(role==="papa"){
-   routes[2].emit("click");await tick();
+   const originalPostCount=calls.filter(x=>x.a==="add-note").length;
+   findText(root.workspace,"Add note").emit("click");await tick();
    assert.match(root.workspace.textContent,/Care Notes/);
    const box=walk(root.workspace,n=>n.id==="care-note");box.value="Synthetic care note";box.emit("input");
    const eventDate=walk(root.workspace,n=>n.id==="note-date"),eventTime=walk(root.workspace,n=>n.id==="note-time");
@@ -212,6 +214,17 @@ async function run(role,quick="",roster=false){
    await walk(root.workspace,n=>n.tagName==="form").emit("submit");await tick();
    assert.match(root.workspace.textContent,/Synthetic care note/);
    assert.match(root.workspace.textContent,/Happened.*12:02/);
+   assert.equal(notes[0].text,"Synthetic care note");
+   const field=id=>walk(root.workspace,n=>n.id===id);
+   field("care-note").value="Another fictional note";
+   field("note-med-name").value="Fictional medicine";
+   await walk(root.workspace,n=>n.tagName==="form").emit("submit");await tick();
+   assert.equal(calls.filter(x=>x.a==="add-note").length,originalPostCount+1);
+   field("note-med-amount").value="Sample amount";
+   await walk(root.workspace,n=>n.tagName==="form").emit("submit");await tick();
+   assert.equal(notes[0].text,"Another fictional note\n\nMedication details: Fictional medicine · Sample amount");
+   assert.equal(calls.filter(x=>x.a==="add-note").length,originalPostCount+2);
+   assert(!calls.some(x=>x.a==="manage"));
  } else {
    routes[2].emit("click");assert(!calls.some(x=>x.a==="notes"));
  }
