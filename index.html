@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#3d247c">
 <meta name="robots" content="noindex,nofollow">
-<title>iCare · Sign-in test</title>
+<title>iCare · Private phone test</title>
 <link rel="stylesheet" href="./assets/care.css">
 <script defer src="./assets/care.js"></script>
 </head>
@@ -58,7 +58,7 @@
 <header class="top">
  <div class="top-brand"><button id="toggle-nav" class="icon-button hide-mobile" type="button" aria-label="Hide menu" aria-controls="sidebar" aria-expanded="true" hidden><svg class="icon" aria-hidden="true"><use href="#menu"></use></svg></button>
  <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#heart"></use></svg></span>
- <div class="brand-type"><strong>iCare</strong><span>v17 · Test workspace</span></div></div>
+ <div class="brand-type"><strong>iCare</strong><span>PHONE TEST</span></div></div>
  <div class="top-tools">
   <label class="theme-picker">
    <svg class="icon" aria-hidden="true"><use href="#season-icon"></use></svg><span aria-hidden="true">Theme</span>
@@ -94,19 +94,19 @@
   </div>
  </section>
  <section id="signin" class="signin">
-  <div class="welcome"><span class="eyebrow">PRIVATE CARE WORKSPACE</span><h1>Better care,<br>together.</h1><p>A shared view of what was given, when, and by whom.</p><div class="welcome-emblem" aria-hidden="true"><svg class="icon"><use href="#heart"></use></svg></div></div>
+  <div class="welcome"><span class="eyebrow">PRIVATE PHONE TEST</span><h1>iCare video<br>phone test</h1><p>No real care accounts or medical records are connected.</p><div class="welcome-emblem" aria-hidden="true"><svg class="icon"><use href="#heart"></use></svg></div></div>
   <form id="login-form" class="card login-card" method="post">
    <div class="tile purple"><svg class="icon" aria-hidden="true"><use href="#shield"></use></svg></div>
-   <h2>Sign in</h2><p class="muted">Test workspace only. Use your test name and PIN. Do not enter real care information.</p>
-   <div id="staff-role-field" hidden><label for="staff-role">Role</label><select id="staff-role" name="role">
+   <h2>Sign in</h2><p class="muted">Enter your assigned test code. Use fictional information only.</p>
+   <div id="staff-role-field"><label for="staff-role">Role</label><select id="staff-role" name="role">
     <option value="papa">Papa</option><option value="nurse">Nurse</option>
-    <option value="pt">Physical Therapy (PT)</option><option value="ot">Occupational Therapy (OT)</option>
+    
    </select></div>
    <p class="muted" id="therapist-link-help" hidden>Use your individual message link from Papa. It opens a private send-only screen.</p>
    <p class="muted" id="staff-link-help" hidden>Nurses: use the staff link from Papa for the name dropdown.</p>
-   <div id="typed-signin-name"><label for="email">Name</label><input id="email" name="email" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+   <div id="typed-signin-name"><label for="email">Test name</label><input id="email" name="email" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
    <div id="picked-signin-name" hidden><label for="staff-name-picker">Nurse name</label><select id="staff-name-picker" disabled><option value="">Select your name</option></select><p class="muted" id="staff-picker-info"></p></div>
-   <label for="password">PIN</label><input id="password" name="password" type="password" inputmode="numeric" autocomplete="current-password" required>
+   <label for="password">Test code</label><input id="password" name="password" type="password" inputmode="numeric" autocomplete="current-password" required>
    <p id="login-error" class="error" role="alert" hidden></p>
    <button id="login-submit" class="button primary" type="submit">Sign in</button>
   </form>

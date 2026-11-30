@@ -97,7 +97,7 @@ with sync_playwright() as p:
   expect(page.locator('#video-panel')).to_be_hidden()
   page.locator('#staff-role').select_option(actor)
   page.locator('#email').fill('Fixture person')
-  page.locator('#password').fill('123456' if actor=='nurse' else '123456789012345')
+  page.locator('#password').fill('123456789013' if actor=='nurse' else '123456789012')
   page.get_by_role('button',name='Sign in',exact=True).click()
   expect(page.get_by_role('button',name='Video call (pilot)',exact=True)).to_be_visible()
   assert page.evaluate('fixtureCaptures')==0

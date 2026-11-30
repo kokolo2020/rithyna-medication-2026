@@ -1,0 +1,46 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHandler} from '../netlify/lib/test-handler.mjs';
+const now=Date.parse('2042-01-01T10:00:00Z');
+const env={TEST_ORIGIN:'https://phone-fixture.netlify.app',TEST_MASTER_KEY:'a'.repeat(48),TEST_PAPA_CODE:'123456789012',TEST_NURSE_CODE:'123456789013',TEST_END:new Date(now+3600000).toISOString(),TEST_METERED_APP:'fixture',TEST_METERED_KEY:'fixturesecret123456789'};
+test('isolated private calls use session binding, CAS, and short-lived relay deferral',async()=>{
+ let stored=null,etag=0,t=now,provider=0;
+ const store={
+  getWithMetadata:async ()=>stored?{data:structuredClone(stored),etag:String(etag)}:null,
+  setJSON:async (_k,row,o)=>{
+   if(o.onlyIfNew?stored:o.onlyIfMatch!==String(etag))return {modified:false};
+   stored=structuredClone(row);etag++;return {modified:true};
+  }
+ };
+ const h=createHandler({env,store,clock:()=>t,transport:async url=>{
+  const u=new URL(url);assert.equal(u.origin,'https://fixture.metered.live');assert.equal(u.searchParams.get('apiKey'),env.TEST_METERED_KEY);provider++;
+  return Response.json([{urls:'turns:global.relay.metered.ca:443?transport=tcp',username:'test-user',credential:'test-password'},{urls:'turn:other.invalid:80',username:'test-user',credential:'test-password'}]);
+ }});
+ const req=(a,b,k,origin=env.TEST_ORIGIN)=>h(new Request(origin+'/.netlify/functions/care-api?action='+a,{
+  method:b?'POST':'GET',headers:{'content-type':'application/json',...(k?{authorization:'Bearer '+k}:{})},body:b?JSON.stringify(b):undefined
+ }));
+ const login=async (role,password)=>await req('login',{role,password,name:role==='papa'?'Test Papa':'Test Nurse'});
+ assert.equal((await login('papa',env.TEST_NURSE_CODE)).status,401);
+ const papa=(await (await login('papa',env.TEST_PAPA_CODE)).json()).accessToken;
+ const nurse=(await (await login('nurse',env.TEST_NURSE_CODE)).json()).accessToken;
+ const nurse2=(await (await login('nurse',env.TEST_NURSE_CODE)).json()).accessToken;
+ assert.equal((await req('session',null,papa,'https://other.netlify.app')).status,403);
+ assert.equal((await req('video-state',null,'x.y')).status,401);
+ const profile=(await (await req('video-state',null,papa)).json()).nurses[0];
+ const start=await Promise.all([req('video-command',{action:'start',recipient:profile.id},papa),req('video-command',{action:'start',recipient:profile.id},papa)]);
+ assert.deepEqual(start.map(x=>x.status).sort(),[200,409]);
+ const id=(await start.find(x=>x.status===200).json()).call.id;
+ assert.equal((await req('video-relay',{id},papa)).status,403);
+ assert.equal((await req('video-command',{action:'accept',id},nurse)).status,200);
+ assert.equal((await req('video-relay',{id},nurse2)).status,403);
+ const relay=await req('video-relay',{id},nurse);
+ assert.equal(relay.status,200);assert.deepEqual((await relay.json()).iceServers[0].urls,['turns:global.relay.metered.ca:443?transport=tcp']);
+ assert.equal((await req('video-relay',{id},nurse)).status,429);assert.equal(provider,1);
+ const sdp='v=0\r\nfixture';
+ assert.equal((await req('video-command',{action:'offer',id,sdp},papa)).status,200);
+ assert.equal((await (await req('video-state',null,nurse2)).json()).call,null);
+ assert.equal((await (await req('video-state',null,nurse)).json()).call.offer,sdp);
+ assert.equal((await req('video-command',{action:'end',id},nurse)).status,200);
+ assert.equal(stored.offer,null);
+ t=now+3600001;assert.equal((await req('session',null,papa)).status,503);
+});

@@ -307,3 +307,9 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 #video-local{position:absolute;width:25%;height:25%;right:10px;bottom:10px;border-radius:8px;background:#000}
 #video-controls .video-end{color:#862e39}
 @media(max-width:500px){#video-controls .field{width:100%}}
+
+/* No clinical panes on the stand-alone fictional test. */
+#sidebar,#mobile-nav,#toggle-nav,#workspace{display:none!important}
+.shell.signed{display:block}
+.signed .main{margin-inline:auto}
+#video-panel{max-width:760px;margin-inline:auto}

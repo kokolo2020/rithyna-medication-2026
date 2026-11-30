@@ -1677,7 +1677,7 @@ async function loadStaffPicker(){
  role.value="nurse";role.disabled=true;
  $("typed-signin-name").hidden=true;typed.required=false;typed.disabled=true;
  $("picked-signin-name").hidden=false;picker.required=true;
- $("password").placeholder="6-digit nurse PIN";$("password").autocomplete="off";
+ $("password").placeholder="12-digit test code";$("password").autocomplete="off";
  info.textContent="Getting the nurse names…";
  try{
   const rows=dataShape(await api("staff-picker",{method:"POST",data:{code:staffLinkCode},token:null}),"names");
@@ -1700,7 +1700,7 @@ if(currentTherapistKey!==undefined)void therapistEntry(currentTherapistKey);else
 $("staff-role")?.addEventListener("change",()=>{
  syncThemeScope();
  const pwd=$("password"),nurse=$("staff-role").value==="nurse";
- pwd.value="";pwd.placeholder=nurse?"6-digit nurse PIN":"";
+ pwd.value="";pwd.placeholder=nurse?"12-digit test code":"";
  pwd.autocomplete=nurse?"off":"current-password";
  if($("staff-link-help"))$("staff-link-help").hidden=!nurse||Boolean(staffLinkCode);
  const therapy=["pt","ot"].includes($("staff-role").value);
@@ -1721,7 +1721,7 @@ loginForm.addEventListener("submit",async e=>{
  const request={name:typedName,password,...(role!=="papa"?{role}:{})};
  try{
   if(role==="nurse"&&staffLinkCode&&!typedName)throw new ApiError(400,"pick_nurse");
-  if(role==="nurse"&&!/^\d{6}$/.test(password))throw new ApiError(400,"invalid_nurse_pin");
+  if(role==="nurse"&&!/^\d{12}$/.test(password))throw new ApiError(400,"invalid_nurse_pin");
   const auth=await api("login",{method:"POST",data:request,token:null});
   request.password="";
   if(v!==state.version)return;
@@ -1736,7 +1736,7 @@ loginForm.addEventListener("submit",async e=>{
    "You’re signed in. The sign-in message couldn’t be confirmed; let Papa know directly.":"");shell();void loadCare();if(state.messagesEnabled)void loadMessages();videoPilot?.start();
  }catch(ex){
   if(v!==state.version)return;
-  err.textContent=ex.code==="pick_nurse"?"Select your nurse name.":ex.code==="invalid_nurse_pin"?"Enter the nurse’s six-digit PIN, not Papa’s PIN.":ex.code==="staff_not_enabled"?"Therapist sign-in is not enabled yet.":ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
+  err.textContent=ex.code==="pick_nurse"?"Select your nurse name.":ex.code==="invalid_nurse_pin"?"Enter the nurse’s 12-digit test code.":ex.code==="staff_not_enabled"?"Therapist sign-in is not enabled yet.":ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
   err.hidden=false;
  }finally{
   request.password="";pwd.value="";submit.disabled=false;submit.textContent="Sign in";
