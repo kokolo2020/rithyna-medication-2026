@@ -101,6 +101,7 @@ with sync_playwright() as p:
   page.get_by_role('button',name='Sign in',exact=True).click()
   expect(page.get_by_role('button',name='Video call (pilot)',exact=True)).to_be_visible()
   assert page.evaluate('fixtureCaptures')==0
+  assert 'null' not in page.locator('#session-nav').inner_text()
  papa.get_by_role('button',name='Video call (pilot)',exact=True).click()
  papa.get_by_label('Nurse',exact=True).select_option(NURSE)
  papa.get_by_role('button',name='Call nurse',exact=True).click()
@@ -120,6 +121,7 @@ with sync_playwright() as p:
   page.wait_for_function("""()=>{const v=document.querySelector('#video-remote');return v.videoWidth>0 &&
    v.srcObject.getAudioTracks().length===1 && v.srcObject.getVideoTracks().length===1}""",timeout=12000)
   assert page.evaluate('fixtureCaptures')==1
+  assert 'null' not in page.locator('#video-controls').inner_text()
   if REMOTE:
    assert page.evaluate("fixtureRelayConfigs[0].iceTransportPolicy")== 'relay'
    assert page.evaluate("fixtureRelayConfigs[0].iceServers[0].username")== 'fixture-user'

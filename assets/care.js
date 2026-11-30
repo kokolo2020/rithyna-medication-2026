@@ -132,7 +132,7 @@ function shell(){
   const b=button("", "logout","icon-button",()=>signout());
   b.title="Sign out";b.setAttribute("aria-label","Sign out");
   header.append(el("div","session-name",el("strong","",state.member.name),el("small","",state.member.role==="papa"?"Parent":"Nurse")),
-   state.messagesEnabled?button("Messages","note","button message-nav",()=>route("messages")):null,b);
+   ...(state.messagesEnabled?[button("Messages","note","button message-nav",()=>route("messages"))]:[]),b);
  }
  const toggle=$("toggle-nav");
  toggle.setAttribute("aria-expanded",String(!state.collapsed));toggle.setAttribute("aria-label",state.collapsed?"Show menu":"Hide menu");toggle.title=state.collapsed?"Show menu":"Hide menu";
@@ -1542,7 +1542,7 @@ const videoPilot=(()=>{
      start.disabled=busy||permissionDenied||!select.value;
      select.addEventListener("change",()=>{start.disabled=busy||permissionDenied||!select.value;});
     }
-    controls.replaceChildren(select?label("Nurse","person",select):null,start);
+    controls.replaceChildren(...(select?[label("Nurse","person",select)]:[]),start);
    }else if(call.status==="ringing"){
     controls.replaceChildren(...(call.outgoing?
       [button("Cancel call",null,"button",()=>void action("end"))]:
@@ -1550,7 +1550,7 @@ const videoPilot=(()=>{
        button("Decline",null,"button",()=>void action("decline"))]));
    }else{
     const join=phase==="idle"?button("Join with camera & mic","video-camera","button primary",()=>void joinMedia()):null;
-    controls.replaceChildren(join,button("End call",null,"button video-end",()=>{
+    controls.replaceChildren(...(join?[join]:[]),button("End call",null,"button video-end",()=>{
      leave();display="You ended the call on this device.";draw();goSoon(600);
     }));
    }
