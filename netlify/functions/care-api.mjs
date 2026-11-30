@@ -3,7 +3,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
-  ["login", "POST"], ["session", "GET"], ["schedule", "GET"],
+  ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
@@ -96,7 +96,7 @@ async function readBody(request, maxBody=MAX_BODY) {
   } catch { return null; }
 }
 
-export function createHandler({env = process.env, transport = fetch, demoNames = false, liveOwner = null, amendmentsEnabled = false, clock = Date.now} = {}) {
+export function createHandler({env = process.env, transport = fetch, demoNames = false, liveOwner = null, amendmentsEnabled = false, clock = Date.now, staffEnabled=false} = {}) {
   return async function careApi(request) {
     const url = new URL(request.url);
     const action = url.searchParams.get("action") || "";
@@ -128,7 +128,13 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       if (!memberships.ok || !Array.isArray(memberships.data)) return {error:unavailable()};
       const actor = member(memberships.data[0]);
       if (!actor || actor.id.toLowerCase() !== validated.data.id.toLowerCase()) return {error:forbidden()};
-      if(liveOwner && actor.id!==liveOwner.id) return {error:forbidden()};
+      if(liveOwner&&actor.id!==liveOwner.id){
+        if(!staffEnabled||actor.role!=="nurse"||validated.data.app_metadata?.icare_live_staff!==true||
+           validated.data.app_metadata?.icare_staff_owner!==liveOwner.id)return {error:forbidden()};
+        const link=await upstream("/rest/v1/rpc/care_has_active_pin_account",{token,body:{}});
+        if(!link.ok)return {error:unavailable()};
+        if(link.data!==true)return {error:forbidden()};
+      }
       return {actor, scheduleAdmin: Boolean(liveOwner && actor.role==="papa" && validated.data.app_metadata?.icare_schedule_admin===true)};
     };
     const bodyInvalid = error => fail(400, error, "invalid_request");
@@ -136,6 +142,19 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
     try {
       if (action === "login") {
         const body = await readBody(request);
+        if(body?.role==="nurse"){
+          if(!staffEnabled||!liveOwner)return unavailable();
+          const name=typeof body.name==="string"?body.name.trim().toLowerCase():"";
+          if(!/^[a-z0-9][a-z0-9 -]{0,39}$/.test(name)||typeof body.password!=="string"||!/^\d{6}$/.test(body.password))
+            return unauthenticated();
+          const authn=await upstream("/functions/v1/icare-nurse-signin",{body:{action:"sign-in",name,pin:body.password}});
+          if(authn.status===401||authn.status===403)return unauthenticated();
+          if(!authn.ok||typeof authn.data?.accessToken!=="string")return unavailable();
+          const token=authn.data.accessToken, lookup=await getActor(token);
+          if(lookup.error||lookup.actor.role!=="nurse")return unauthenticated();
+          return respond(200,{accessToken:token,arrivalUpdated:authn.data.arrivalUpdated===true});
+        }
+        if(body?.role==="pt"||body?.role==="ot")return fail(503,"Therapist sign-in is not enabled.","staff_not_enabled");
         const byName = typeof body?.name === "string";
         const password = body?.password;
         if (byName && (!(demoNames || liveOwner) || body.name.trim().toLowerCase()!=="papa" || typeof password!=="string" || !/^[0-9]{15}$/.test(password))) return unauthenticated();
@@ -162,7 +181,26 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       const actor = lookup.actor;
 
       if (action === "session") return respond(200, {member:actor,...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),
-        ...(amendmentsEnabled&&lookup.scheduleAdmin?{amendmentsEnabled:true}:{})});
+        ...(amendmentsEnabled&&lookup.scheduleAdmin?{amendmentsEnabled:true}:{}),
+        ...(staffEnabled&&lookup.scheduleAdmin?{staffPinAdmin:true}:{})});
+      if(action==="staff-signins"){
+        if(!staffEnabled||!liveOwner||!lookup.scheduleAdmin)return forbidden();
+        const today=bangkokDay(new Date(clock()));
+        const r=await upstream("/rest/v1/care_staff_signins?select=name,signed_in_at&day=eq."+today+"&order=signed_in_at.desc&limit=25",{token});
+        if(!r.ok||!Array.isArray(r.data))return unavailable();
+        return respond(200,{date:today,events:r.data.map(z=>({name:z.name,signedInAt:z.signed_in_at}))});
+      }
+      if(action==="set-staff-pin"){
+        if(!staffEnabled||!liveOwner||!lookup.scheduleAdmin)return forbidden();
+        const body=await readBody(request);
+        if(!UUID.test(body?.id||"")||typeof body.pin!=="string"||!/^\d{6}$/.test(body.pin))
+          return bodyInvalid("Enter a six-digit nurse PIN.");
+        const set=await upstream("/functions/v1/icare-nurse-signin",{token,body:{action:"set-pin",id:body.id,pin:body.pin}});
+        if(set.status===400)return bodyInvalid("Choose a six-digit PIN that is not a common pattern.");
+        if(set.status===409)return fail(409,"This nurse already has a PIN.","already_configured");
+        if(set.status===403)return forbidden();
+        return set.ok&&set.data?.created===true?respond(201,{created:true}):unavailable();
+      }
       if(action==="directory"||action==="save-directory"){
         if(!liveOwner||!lookup.scheduleAdmin)return forbidden();
         const base="/rest/v1/care_directory?select=id,name,role,archived,revision";
@@ -404,7 +442,7 @@ export function createLiveHandler({env=process.env,transport=fetch}={}) {
     if (!UUID.test(id||"") || !/^[^\s@]+@[^\s@]+$/.test(email||"") ||
         new URL(request.url).protocol!=="https:" || url!==new URL(request.url).origin ||
         url==="https://icare-isolated-lab.netlify.app" || !db || !key) return unavailable();
-    return createHandler({transport,liveOwner:{id,email},amendmentsEnabled:true,env:{SUPABASE_URL:db,SUPABASE_ANON_KEY:key}})(request);
+    return createHandler({transport,liveOwner:{id,email},amendmentsEnabled:true,staffEnabled:env.ICARE_LIVE_STAFF_PIN==="true",env:{SUPABASE_URL:db,SUPABASE_ANON_KEY:key}})(request);
   };
 }
 

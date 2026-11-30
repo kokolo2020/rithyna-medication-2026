@@ -2,7 +2,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const state = {
-  token:null, member:null, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, calendarDay:"", calendarLoading:false, teamRead:0, route:"today",
+  token:null, member:null, staffPinAdmin:false, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, calendarDay:"", calendarLoading:false, teamRead:0, route:"today",
   load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteMedName:"", noteMedAmount:"", noteMedOpen:false, noteWhen:null, noteRetry:null, notePhotos:[], noteChoosing:false, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
 };
 const tz = "Asia/Bangkok";
@@ -60,11 +60,27 @@ async function api(action,{method="GET",data,token=state.token,date,name,id}={})
 function signout(message="") {
  if(loginParent&&!loginForm.parentNode)loginParent.append(loginForm);
  clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
- state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.calendarDay="";state.calendarLoading=false;state.teamRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
+ state.version++;state.read++;state.token=null;state.member=null;state.staffPinAdmin=false;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.calendarDay="";state.calendarLoading=false;state.teamRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
  if($("record-dialog").open)$("record-dialog").close();
  $("record-dialog").replaceChildren();$("workspace").replaceChildren();$("password").value="";
  $("login-error").textContent="";$("login-error").hidden=true;
  shell();say(message,!!message);
+}
+async function staffSignins(){
+ if(!state.staffPinAdmin)return;
+ const v=state.version;
+ try{
+  const res=await api("staff-signins");
+  if(v!==state.version||!state.staffPinAdmin)return;
+  const events=dataShape(res,"events");
+  const target=$("staff-signins");
+  if(!target)return;
+  target.replaceChildren(el("h2","","Staff sign-ins today"),
+    ...events.map(z=>el("p","",z.name+" signed in at "+noteStamp(z.signedInAt)+". This is not a medication confirmation.")));
+  if(!events.length)target.append(el("p","muted","No nurse has signed in today."));
+ }catch{
+  const target=$("staff-signins");if(v===state.version&&target)target.replaceChildren(el("p","muted","Sign-in messages are unavailable."));
+ }
 }
 function shell(){
  const ready=!!state.member;
@@ -632,12 +648,17 @@ async function loadDirectory(){
     const edit=button("","pencil","icon-button",()=>openDirectoryEditor("edit",person));
     const remove=button("","trash","icon-button",()=>openDirectoryEditor("archive",person));
     edit.setAttribute("aria-label","Edit "+person.name);remove.setAttribute("aria-label","Remove "+person.name);
-    entries.append(el("li","",el("strong","",person.name),el("div","record-title-line",edit,remove)));
+    const pin=kind==="nurse"&&state.staffPinAdmin?button("Set PIN","shield","button",()=>openStaffPin(person)):null;
+    entries.append(el("li","",el("strong","",person.name),el("div","record-title-line",pin,edit,remove)));
    }
    return group;
   };
-  list.replaceChildren(el("p","muted","Adding someone here does not create a login, change shifts, or send alerts."),
+  list.replaceChildren(el("p","muted","Adding a listing does not change shifts or send alerts. Use Set PIN to enable a nurse’s sign-in."),
    ...Object.entries(teamRoles).map(([kind,heading])=>sectionFor(kind,heading,people.filter(x=>x.role===kind&&!x.archived))));
+  if(state.staffPinAdmin){
+   const notices=el("section","card care-plan-card",el("p","muted","Checking sign-in messages…"));
+   notices.id="staff-signins";notices.setAttribute("aria-live","polite");list.prepend(notices);void staffSignins();
+  }
   const old=people.filter(x=>x.archived);
   if(old.length){
    const archived=el("details","card care-plan-card",el("summary","","Removed listings ("+old.length+")"));
@@ -651,6 +672,44 @@ async function loadDirectory(){
   if(e.status===401){signout("Your session expired. Sign in again.");return;}
   list.replaceChildren(el("p","error","The care team could not load."),button("Retry","refresh","button",()=>void loadDirectory()));
  }
+}
+function openStaffPin(person){
+ const dialog=$("record-dialog"),v=state.version;
+ if(dialog.open||!state.staffPinAdmin||person.role!=="nurse")return;
+ const title=el("h2","","Set PIN for "+person.name);title.id="record-title";
+ const makeField=id=>{
+  const e=input("password",id);e.inputMode="numeric";e.autocomplete="new-password";
+  e.maxLength=6;e.pattern="[0-9]{6}";e.required=true;return e;
+ };
+ const pin=makeField("nurse-pin"),again=makeField("repeat-nurse-pin");
+ const msg=el("p","error");msg.setAttribute("role","alert");msg.hidden=true;
+ const save=el("button","button primary","Set PIN");save.type="submit";
+ const close=button("Cancel",null,"button",()=>dialog.close());
+ const form=el("form","",title,
+  el("p","muted","Use a different six-digit PIN for each nurse. It won’t be shown again. Share it privately."),
+  label("Six-digit PIN","shield",pin),label("Repeat PIN","shield",again),
+  msg,el("div","actions",close,save));
+ form.addEventListener("submit",async e=>{
+  e.preventDefault();if(save.disabled)return;
+  msg.hidden=true;
+  if(pin.value!==again.value){msg.textContent="The two PINs don’t match.";msg.hidden=false;return;}
+  save.disabled=true;close.disabled=true;
+  try{
+   const data={id:person.id,pin:pin.value};
+   const result=await api("set-staff-pin",{method:"POST",data});
+   if(v!==state.version)return;
+   if(!result.created)throw new ApiError(502);
+   dialog.close();say(person.name+" can now sign in as Nurse using the PIN you set.");
+  }catch(e){
+   if(v!==state.version)return;
+   if(e.status===401){signout("Your session expired. Sign in again.");return;}
+   msg.textContent=e.status===409?"A PIN has already been set for this nurse. No change was made.":
+    e.status===400?"Choose a different six-digit PIN. Common patterns are not accepted.":
+    "The setup couldn’t be verified. Check whether the nurse can sign in before trying again.";
+   msg.hidden=false;
+  }finally{pin.value=again.value="";save.disabled=false;close.disabled=false;}
+ });
+ dialog.replaceChildren(form);dialog.showModal();pin.focus();
 }
 function openDirectoryEditor(operation,person,kind){
  const dialog=$("record-dialog");
@@ -991,7 +1050,8 @@ loginForm.addEventListener("submit",async e=>{
  if(submit.disabled)return;
  const v=++state.version;
  err.hidden=true;submit.disabled=true;submit.textContent="Signing in…";
- const request={name:name.value.trim(),password:pwd.value};
+ const role=$("staff-role")?.value||"papa";
+ const request={name:name.value.trim(),password:pwd.value,...(role!=="papa"?{role}:{})};
  try{
   const auth=await api("login",{method:"POST",data:request,token:null});
   request.password="";
@@ -1000,13 +1060,14 @@ loginForm.addEventListener("submit",async e=>{
   const session=await api("session",{token:auth.accessToken});
   if(v!==state.version)return;
   if(!session.member?.id||!session.member?.name||!["papa","nurse"].includes(session.member.role))throw new ApiError(403);
-  state.token=auth.accessToken;state.member=session.member;state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.amendmentsEnabled=session.amendmentsEnabled===true&&session.member.role==="papa";state.route="today";
+  state.token=auth.accessToken;state.member=session.member;state.staffPinAdmin=session.staffPinAdmin===true&&session.member.role==="papa";state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.amendmentsEnabled=session.amendmentsEnabled===true&&session.member.role==="papa";state.route="today";
   // Removing the successful form lets the browser offer to save the PIN.
   // The app itself never stores it. The same cleared form returns at sign-out.
-  loginForm.remove?.();name.value="";say();shell();void loadCare();
+  loginForm.remove?.();name.value="";say(session.member.role==="nurse"&&auth.arrivalUpdated===false?
+   "You’re signed in. The sign-in message couldn’t be confirmed; let Papa know directly.":"");shell();void loadCare();
  }catch(ex){
   if(v!==state.version)return;
-  err.textContent=ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
+  err.textContent=ex.code==="staff_not_enabled"?"Therapist sign-in is not enabled yet.":ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
   err.hidden=false;
  }finally{
   request.password="";pwd.value="";submit.disabled=false;submit.textContent="Sign in";
@@ -1016,6 +1077,7 @@ for(const b of document.querySelectorAll("[data-route]"))b.addEventListener("cli
 $("toggle-nav").addEventListener("click",()=>{state.collapsed=!state.collapsed;shell();});
 setInterval(()=>{
  syncClock();
+ if(state.staffPinAdmin&&state.route==="team"&&document.visibilityState==="visible")void staffSignins();
  if(state.member&&state.route==="calendar"&&!state.calendarLoading&&state.calendarDay!==now().day&&!$("record-dialog").open)void loadCalendar();
  if(state.member&&state.load==="ready"&&state.day!==now().day&&!$("record-dialog").open)void loadCare();
 },15000);

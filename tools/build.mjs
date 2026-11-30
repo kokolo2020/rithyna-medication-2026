@@ -16,6 +16,9 @@ for(const name of assets){
     .replace("iCare · Sign-in test","iCare · Private care workspace")
     .replace("v9 · Test workspace","v9 · Private workspace")
     .replace("Test workspace only. Use your test name and PIN. Do not enter real care information.","Sign in with your private name and PIN. Automatic reminders are not enabled.");
+  if(name==="index.html" && process.env.ICARE_BUILD_LIVE==="true")
+    content=content.replace('id="staff-role-field" hidden','id="staff-role-field"')
+      .replace("Sign in with your private name and PIN. Automatic reminders are not enabled.","Select your role and enter your private name and PIN. Therapist sign-in and automatic reminders aren’t enabled yet.");
   await writeFile(new URL(name,output),content);
 }
 console.log('Static assets prepared. Server code, schema and tests are not in public output.');
