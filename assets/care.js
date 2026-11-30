@@ -3,14 +3,16 @@
 const $ = id => document.getElementById(id);
 const state = {
   token:null, member:null, scheduleAdmin:false, members:[], slots:[], rows:[], route:"today",
-  load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteWhen:null, noteRetry:null, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
+  load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteMedName:"", noteMedAmount:"", noteMedOpen:false, noteWhen:null, noteRetry:null, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
 };
 const tz = "Asia/Bangkok";
 const dateFmt = new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"});
 const timeFmt = new Intl.DateTimeFormat("en-GB",{timeZone:tz,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 const niceDay = new Intl.DateTimeFormat("en-GB",{timeZone:"UTC",weekday:"short",day:"numeric",month:"short",year:"numeric"});
 const showDate = x => /^\d{4}-\d{2}-\d{2}$/.test(x||"") ? niceDay.format(new Date(x+"T12:00:00Z")) : "Unknown date";
-let clockAnchor=null;state.notes=[];state.noteStatus="idle";state.noteDraft="";state.noteWhen=null;state.noteRetry=null;state.noteBusy=false;state.noteRead++;
+let clockAnchor=null;
+function clearNoteDraft(){state.noteDraft="";state.noteMedName="";state.noteMedAmount="";state.noteMedOpen=false;state.noteWhen=null;state.noteRetry=null;}
+
 const now = () => {
  const instant=clockAnchor?new Date(clockAnchor.server+Math.max(0,performance.now()-clockAnchor.received)):new Date();
  const p=Object.fromEntries(dateFmt.formatToParts(instant).map(x=>[x.type,x.value]));
@@ -56,7 +58,7 @@ async function api(action,{method="GET",data,token=state.token,date}={}) {
  return json;
 }
 function signout(message="") {
- clockAnchor=null;
+ clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
  state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.members=[];state.slots=[];state.rows=[];state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
  if($("record-dialog").open)$("record-dialog").close();
  $("record-dialog").replaceChildren();$("workspace").replaceChildren();$("password").value="";
@@ -169,8 +171,8 @@ function render(){
  const caption=el("div","",el("h2","",today?"Medication schedule":"Administration log"),
   today?el("small","","Confirm only after all items shown were given. Not recorded does not mean not given."):null);
  const actions=el("div","hero-inline",refreshButton());
- if(today&&state.load==="ready"&&state.scheduleAdmin)actions.prepend(button("Add time","plus","button primary",()=>manageSlot()));
- if(today&&state.load==="ready"&&state.scheduleAdmin&&state.slots.length>0)
+ if(today&&state.scheduleAdmin)actions.prepend(button("Add note","plus","button primary",()=>route("notes")));
+ if(today&&state.load==="ready"&&state.scheduleAdmin)
   actions.append(button("Manage schedule","calendar","button",showScheduleSettings));
  if(!today&&state.load==="ready")actions.prepend(button("Log past dose","plus","button primary",()=>openRecord()));
  const section=el("div","section-head",caption,actions);
@@ -252,22 +254,39 @@ function renderNotes(root){
  field.value=state.noteDraft;field.placeholder="What would you like to note?";
  field.readOnly=state.noteBusy||Boolean(state.noteRetry);
  field.addEventListener("input",()=>{state.noteDraft=field.value;});
+ const medication=el("details","note-medication"),medName=input("text","note-med-name",state.noteMedName),
+   medAmount=input("text","note-med-amount",state.noteMedAmount);
+ medName.maxLength=medAmount.maxLength=120;
+ medName.readOnly=medAmount.readOnly=field.readOnly;
+ medName.placeholder="Medication name";medAmount.placeholder="Amount";
+ medication.open=state.noteMedOpen||Boolean(medName.value||medAmount.value);
+ medication.addEventListener("toggle",()=>{if(medication.isConnected!==false)state.noteMedOpen=medication.open;});
+ medName.addEventListener("input",()=>{state.noteMedName=medName.value;});
+ medAmount.addEventListener("input",()=>{state.noteMedAmount=medAmount.value;});
+ medication.append(el("summary","","Add medication (optional)"),
+   el("p","muted","This is saved with the note. It won’t mark a dose as given or change the schedule."),
+   el("div","fields",label("Medication name","pill",medName),label("Amount","pill",medAmount)));
  const save=el("button","button primary",icon("check"),state.noteBusy?"Saving…":state.noteRetry?"Retry same note":"Save note");
  save.type="submit";save.disabled=state.noteBusy;
- const tip=state.noteRetry?"Save wasn’t confirmed. Retry this same note to avoid a duplicate.":"Notes are saved separately from medication records.";
- form.append(el("h2","","Add a note"),label("Care note","note",field),
-   el("div","fields",label("Date (Bangkok)","calendar",date),label("Time (Bangkok)","clock",time)),
-   useNow,el("p","muted",tip),save);
+ const tip=state.noteRetry?"Save wasn’t confirmed. Retry this same note to avoid a duplicate.":"Medication details are optional.";
+ form.append(el("h2","","Add a note"),
+   el("div","fields",label("Date (Bangkok)","calendar",date),label("Time (Bangkok)","clock",time)),useNow,
+   label("Care note","note",field),medication,el("p","muted",tip),save);
  form.addEventListener("submit",async event=>{
   event.preventDefault();if(state.noteBusy||!state.scheduleAdmin||!field.value.trim())return;
-  const v=state.version, payload=state.noteRetry||{id:crypto.randomUUID(),text:field.value.trim(),date:date.value,time:time.value};
+  const med=medName.value.trim(),amount=medAmount.value.trim();
+  if(!state.noteRetry&&Boolean(med)!==Boolean(amount)){say("Enter both medication name and amount, or leave both blank.",true);return;}
+  const body=field.value.trim()+(med&&amount?"\n\nMedication details: "+med+" · "+amount:"");
+  if(!state.noteRetry&&Array.from(body).length>1000){say("Shorten the note and medication details to 1,000 characters total.",true);return;}
+  const v=state.version, payload=state.noteRetry||{id:crypto.randomUUID(),text:body,date:date.value,time:time.value};
   state.noteWhen={date:payload.date,time:payload.time};
-  state.noteDraft=payload.text;state.noteBusy=true;state.noteRead++;render();
+  state.noteDraft=field.value;state.noteMedName=medName.value;state.noteMedAmount=medAmount.value;
+  state.noteBusy=true;state.noteRead++;render();
   try{
    const res=await api("add-note",{method:"POST",data:payload});
    if(v!==state.version)return;
    if(res?.note?.id!==payload.id)throw new ApiError(502);
-   state.noteRetry=null;state.noteDraft="";state.noteWhen=null;state.noteBusy=false;say("Care note saved.");
+   clearNoteDraft();state.noteBusy=false;say("Care note saved.");
    void loadNotes();
   }catch(ex){
    if(v!==state.version)return;
@@ -299,7 +318,8 @@ function showScheduleSettings(){
   wrapper.append(el("div","card schedule-item",el("strong","",hm(s.time)+" · "+s.label),
    button("Edit","note","button",()=>row("Edit")),button("Remove",null,"button",()=>row("Remove"))));
  }
- wrapper.append(button("Close",null,"button",()=>dialog.close()));dialog.oncancel=null;dialog.replaceChildren(wrapper);dialog.showModal();
+ wrapper.append(el("div","actions",button("Add medication time","plus","button primary",()=>{dialog.close();manageSlot();}),
+  button("Close",null,"button",()=>dialog.close())));dialog.oncancel=null;dialog.replaceChildren(wrapper);dialog.showModal();
 }
 
 function manageSlot(existing,remove=false){
