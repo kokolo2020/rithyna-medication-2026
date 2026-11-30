@@ -106,9 +106,12 @@ async function loadCare({silent=false}={}){
  }
 }
 function medList(items){
- const list=el("ul","meds");
- for(const m of Array.isArray(items)?items:[])list.append(el("li","",el("strong","",val(m?.name,"Unnamed item")),el("span","",val(m?.amount,"Amount not available"))));
- if(!list.childElementCount)list.append(el("li","muted","No medications listed."));
+ if(!Array.isArray(items)||!items.length)return el("p","muted","No medications listed.");
+ const list=el("ol","meds");
+ for(const m of items)list.append(el("li","",el("div","med-row",
+   el("strong","med-name",val(m?.name,"Unnamed item")),
+   el("span","med-amount",val(m?.amount,"Amount not available"))
+ )));
  return list;
 }
 function empty(title,detail,ic="pill"){return el("div","card empty",tile(ic,"coral"),el("div","",el("strong","",title),el("p","muted",detail)));}
