@@ -3,7 +3,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
-  ["message-box","GET"], ["send-message","POST"], ["respond-message","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
+  ["message-box","GET"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
@@ -210,7 +210,7 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         ...(amendmentsEnabled&&lookup.scheduleAdmin?{amendmentsEnabled:true}:{}),
         ...(staffEnabled&&lookup.scheduleAdmin?{staffPinAdmin:true}:{}),
         ...(staffEnabled&&liveOwner&&(lookup.scheduleAdmin||actor.role==="nurse")?{messagesEnabled:true}:{})});
-      if(["message-box","send-message","respond-message","therapist-link"].includes(action)){
+      if(["message-box","send-message","respond-message","dismiss-message","therapist-link"].includes(action)){
         if(!staffEnabled||!liveOwner||(!lookup.scheduleAdmin&&actor.role!=="nurse"))return forbidden();
         let endpoint,body;
         if(action==="message-box"){endpoint="care_message_box";body={};}
@@ -230,6 +230,12 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
             return bodyInvalid("Check the message and try again.");
           endpoint="care_message_respond";body={p_id:b.id,p_sender:b.sender,p_message:b.message,p_kind:b.kind,p_body:b.kind==="reply"?b.text.trim():null};
         }
+        if(action==="dismiss-message"){
+          const b=await readBody(request);
+          if(!b||![b.sender,b.message].every(x=>typeof x==="string"&&UUID.test(x))||!["papa","nurse","pt","ot"].includes(b.kind))
+            return bodyInvalid("Select a message to delete.");
+          endpoint="care_message_dismiss";body={p_sender:b.sender,p_message:b.message,p_kind:b.kind};
+        }
         if(action==="therapist-link"){
           if(!lookup.scheduleAdmin)return forbidden();
           const b=await readBody(request);
@@ -244,6 +250,8 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
           return respond(200,{messages:result.data.messages,nurses:lookup.scheduleAdmin?result.data.nurses:[]});
         if(action==="send-message"||action==="respond-message")
           return result.data===true?respond(200,{sent:true}):fail(409,"The message wasn’t accepted. Refresh and check the recipient.","message_conflict");
+        if(action==="dismiss-message")
+          return result.data===true?respond(200,{dismissed:true}):fail(404,"This message isn’t available.","message_unavailable");
         if(action==="therapist-link")
           return result.data?respond(200,result.data):fail(404,"This therapist profile isn’t available.","therapist_unavailable");
         return unavailable();

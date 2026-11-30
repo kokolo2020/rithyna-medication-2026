@@ -1201,12 +1201,40 @@ function replyToPapa(msg){
  dialog.addEventListener("close",()=>{if(dialog.contains(title))dialog.replaceChildren();},{once:true});
  editor.form.querySelector("textarea").focus();
 }
+function confirmMessageDismissal(msg){
+ const dialog=$("record-dialog"),v=state.version;
+ if(dialog.open||!state.messagesEnabled)return;
+ const heading=el("h2","","Delete for me?");heading.id="record-title";
+ const status=el("p","error");status.setAttribute("role","status");
+ const cancel=button("Cancel",null,"button",()=>dialog.close());
+ const remove=button("Delete for me","trash","button danger",async()=>{
+  if(remove.disabled)return;
+  remove.disabled=cancel.disabled=true;status.textContent="";
+  try{
+   const out=await api("dismiss-message",{method:"POST",data:{sender:msg.message_sender,kind:msg.sender_kind,message:msg.id}});
+   if(out?.dismissed!==true)throw new ApiError(502);
+   if(v!==state.version)return;
+   if(dialog.open&&dialog.contains(heading))dialog.close();
+   say("Removed from your inbox.");void loadMessages();
+  }catch(e){
+   if(v!==state.version)return;
+   if(e.status===401){signout("Your session expired. Sign in again.");return;}
+   if(dialog.open&&dialog.contains(heading))status.textContent="Couldn’t remove this message. Try again.";
+  }finally{remove.disabled=cancel.disabled=false;}
+ });
+ dialog.replaceChildren(heading,el("p","","It will disappear from your inbox. The other person will keep their copy."),
+  status,el("div","actions",cancel,remove));dialog.showModal();cancel.focus();
+}
 function messageRow(msg, parent){
  const heading=msg.sender_kind==="papa"?(parent?"To "+msg.staff_name:"Papa"):
   (parent?msg.staff_name+" · "+(messageKind[msg.sender_kind]||"Staff"):"You");
  const stamp=el("small","muted",noteStamp(msg.sent_at));
+ const remove=uuidLink.test(msg.id||"")&&uuidLink.test(msg.message_sender||"")?
+  button("","trash","icon-button message-delete",()=>confirmMessageDismissal(msg)):null;
+ if(remove){remove.title="Delete for me";remove.setAttribute("aria-label","Delete for me");}
+
  const received=()=>el("span","message-received",icon("check"),"Confirmed received");
- const row=el("li","message-row",el("div","message-meta",el("strong","",heading),stamp),
+ const row=el("li","message-row",el("div","message-meta",el("strong","",heading),el("div","message-row-tools",stamp,remove)),
   msg.in_reply_to?el("p","message-quote",(msg.response_kind==="ack"?"For: ":"Reply to: ")+msg.in_reply_to):null,
   el("p","message-body",msg.body));
  if(msg.sender_kind!=="papa")return row;

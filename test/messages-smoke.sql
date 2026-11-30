@@ -69,6 +69,27 @@ do $$ declare a jsonb:=public.care_message_box()->'messages'; begin
  if not exists(select from jsonb_array_elements(a) e where e->>'response_kind'='reply' and e->>'in_reply_to'='Fixture to Nurse A') then raise exception 'Reply context missing';end if;
  begin perform public.care_message_respond(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'ack',null);raise exception 'Papa could acknowledge as nurse';exception when insufficient_privilege then null;end;
 end $$;
+do $$ declare a jsonb; begin
+ if not public.care_message_dismiss('00000000-0000-0000-0000-000000000041','00000000-0000-0000-0000-000000000001','papa') then raise exception 'Guardian delete failed';end if;
+ if not public.care_message_dismiss('00000000-0000-0000-0000-000000000041','00000000-0000-0000-0000-000000000001','papa') then raise exception 'Guardian delete retry failed';end if;
+ a:=public.care_message_box()->'messages';
+ if jsonb_array_length(a)<>10 or exists(select from jsonb_array_elements(a) e where e->>'in_reply_to'='Fixture to Nurse A')
+ then raise exception 'Guardian still sees dismissed original or quote';end if;
+end $$;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000004","app_metadata":{"icare_live_staff":true,"icare_staff_owner":"00000000-0000-0000-0000-000000000001"}}',true);
+do $$ begin if public.care_message_dismiss('00000000-0000-0000-0000-000000000041','00000000-0000-0000-0000-000000000001','papa') then raise exception 'Unrelated nurse can delete';end if;end $$;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000003","app_metadata":{"icare_live_staff":true,"icare_staff_owner":"00000000-0000-0000-0000-000000000001"}}',true);
+do $$ declare a jsonb:=public.care_message_box()->'messages'; begin
+ if not exists(select from jsonb_array_elements(a) e where e->>'body'='Fixture to Nurse A')
+ then raise exception 'Guardian deletion changed nurse copy';end if;
+ if not public.care_message_dismiss('00000000-0000-0000-0000-000000000090','00000000-0000-0000-0000-000000000003','nurse')
+ then raise exception 'Nurse could not clean own inbox';end if;
+end $$;
+select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000001","app_metadata":{"icare_schedule_admin":true}}',true);
+do $$ begin
+ if not exists(select from jsonb_array_elements(public.care_message_box()->'messages') e where e->>'body'='Fixture linked reply')
+ then raise exception 'Nurse dismissal affected Papa’s copy';end if;
+end $$;
 select public.care_therapist_manage_link('00000000-0000-0000-0000-000000000023',false);
 update public.care_directory set archived=true where id='00000000-0000-0000-0000-000000000024';
 update public.care_directory set archived=false where id='00000000-0000-0000-0000-000000000024';

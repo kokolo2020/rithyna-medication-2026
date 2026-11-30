@@ -17,6 +17,7 @@ with sync_playwright() as p:
  browser=p.chromium.launch(executable_path='/tmp/chromium',args=['--no-sandbox'])
  for width in (320,390,820):
   sent=[]
+  dismissed={'nurse':set(),'papa':set()}
   def route(r):
    action=parse_qs(urlsplit(r.request.url).query)['action'][0]
    if action=='therapist-message':
@@ -49,8 +50,13 @@ with sync_playwright() as p:
      original['replied']=True
      sent.insert(0,dict(body=body['text'],sender_kind='nurse',staff_name='Fixture Nurse',sent_at=now,response_kind='reply',in_reply_to=original['body']))
     r.fulfill(json={'sent':True});return
+   if action=='dismiss-message':
+    body=r.request.post_data_json
+    dismissed[actor].add(body['message'])
+    r.fulfill(json={'dismissed':True});return
    if action=='message-box':
     rows=sent if actor=='papa' else [m for m in sent if m['sender_kind'] in ('papa','nurse')]
+    rows=[m for m in rows if m.get('id') not in dismissed[actor]]
     r.fulfill(json={'messages':rows,'nurses':[{'id':nurse_id,'name':'Fixture Nurse'}] if actor=='papa' else []});return
    values={'session':{'member':{'id':actor,'name':'Fixture '+actor,'role':actor},'scheduleAdmin':actor=='papa','messagesEnabled':True},
     'schedule':{'date':'2042-08-31','serverNowMs':2293117200000,'slots':[]},'history':{'entries':[]},'members':{'members':[]},
@@ -110,6 +116,15 @@ with sync_playwright() as p:
   expect(page.locator('.message-section')).to_contain_text('Fixture linked reply')
   page.get_by_text('Archived (1)',exact=True).click()
   expect(page.get_by_text('Confirmed received',exact=True)).to_be_visible()
+  archived=page.locator('.message-archive')
+  archived.get_by_role('button',name='Delete for me',exact=True).click()
+  dialog=page.get_by_role('dialog')
+  dialog.get_by_role('button',name='Cancel',exact=True).click()
+  expect(archived).to_contain_text('Fixture message from Papa')
+  archived.get_by_role('button',name='Delete for me',exact=True).click()
+  dialog.get_by_role('button',name='Delete for me',exact=True).click()
+  expect(archived).to_be_hidden()
+  expect(page.locator('.message-section')).to_contain_text('Fixture linked reply')
   page.goto(base+'#therapist-message=aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa')
   expect(page.get_by_text('Message link unavailable')).to_be_visible()
   expect(page.get_by_role('button',name='Send',exact=True)).to_have_count(0)
