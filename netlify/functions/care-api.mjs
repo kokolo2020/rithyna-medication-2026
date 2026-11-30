@@ -3,7 +3,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
-  ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["schedule", "GET"],
+  ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
@@ -140,6 +140,15 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
     const bodyInvalid = error => fail(400, error, "invalid_request");
 
     try {
+      if(action==="staff-picker"){
+        if(!staffEnabled||!liveOwner)return unavailable();
+        const body=await readBody(request);
+        if(!UUID.test(body?.code||""))return bodyInvalid("Use the link shared by Papa.");
+        const result=await upstream("/rest/v1/rpc/care_staff_picker_names",{body:{p_token:body.code}});
+        if(!result.ok)return unavailable();
+        if(!Array.isArray(result.data?.names))return fail(404,"This staff link is not active.","staff_link_inactive");
+        return respond(200,{names:result.data.names});
+      }
       if (action === "login") {
         const body = await readBody(request);
         if(body?.role==="nurse"){
@@ -183,6 +192,13 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       if (action === "session") return respond(200, {member:actor,...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),
         ...(amendmentsEnabled&&lookup.scheduleAdmin?{amendmentsEnabled:true}:{}),
         ...(staffEnabled&&lookup.scheduleAdmin?{staffPinAdmin:true}:{})});
+      if(action==="make-staff-picker"){
+        if(!staffEnabled||!liveOwner||!lookup.scheduleAdmin)return forbidden();
+        const body=await readBody(request);
+        if(!body||typeof body.rotate!=="boolean")return bodyInvalid("Choose the link action.");
+        const result=await upstream("/rest/v1/rpc/care_make_staff_picker",{token,body:{p_rotate:body.rotate}});
+        return result.ok&&typeof result.data==="string"&&UUID.test(result.data)?respond(200,{code:result.data}):unavailable();
+      }
       if(action==="staff-signins"){
         if(!staffEnabled||!liveOwner||!lookup.scheduleAdmin)return forbidden();
         const today=bangkokDay(new Date(clock()));

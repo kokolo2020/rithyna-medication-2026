@@ -661,7 +661,8 @@ async function loadDirectory(){
    ...Object.entries(teamRoles).map(([kind,heading])=>sectionFor(kind,heading,people.filter(x=>x.role===kind&&!x.archived))));
   if(state.staffPinAdmin){
    const notices=el("section","card care-plan-card",el("p","muted","Checking sign-in messages…"));
-   notices.id="staff-signins";notices.setAttribute("aria-live","polite");list.prepend(notices);void staffSignins();
+   notices.id="staff-signins";notices.setAttribute("aria-live","polite");list.prepend(el("section","card care-plan-card",el("div","section-head",el("h2","","Nurse sign-in link"),
+    button("Share link","person","button",()=>void openStaffLink()))),notices);void staffSignins();
   }
   const old=people.filter(x=>x.archived);
   if(old.length){
@@ -676,6 +677,43 @@ async function loadDirectory(){
   if(e.status===401){signout("Your session expired. Sign in again.");return;}
   list.replaceChildren(el("p","error","The care team could not load."),button("Retry","refresh","button",()=>void loadDirectory()));
  }
+}
+async function openStaffLink(){
+ if(!state.staffPinAdmin)return;
+ const dialog=$("record-dialog"),v=state.version;
+ if(dialog.open)return;
+ const title=el("h2","","Share nurse sign-in");title.id="record-title";
+ const field=input("url","share-nurse-url");field.readOnly=true;
+ const msg=el("p","muted","Getting the link…");msg.setAttribute("role","status");
+ const copy=button("Copy link","check","button primary",async()=>{
+  try{await navigator.clipboard.writeText(field.value);msg.textContent="Link copied.";}
+  catch{field.focus();field.select();msg.textContent="Select and copy the link above.";}
+ });
+ copy.disabled=true;
+ const rotate=button("Replace link","refresh","button",()=>{
+  if(rotate.dataset.confirm!=="1"){rotate.dataset.confirm="1";msg.textContent="Replace again to turn off the old link.";return;}
+  void get(true);
+ });
+ rotate.disabled=true;
+ const panel=el("div","note-gallery-panel",title,el("p","muted","Share only with your nurses. The link lists nurses who have a PIN, but never signs anyone in."),
+  label("Nurse link","person",field),msg,el("div","actions",copy,rotate,button("Close",null,"button",()=>dialog.close())));
+ dialog.replaceChildren(panel);dialog.showModal();
+ async function get(rotateLink){
+  copy.disabled=rotate.disabled=true;
+  try{
+   const data=await api("make-staff-picker",{method:"POST",data:{rotate:rotateLink}});
+   if(v!==state.version||!dialog.contains(panel))return;
+   if(!/^[0-9a-f-]{36}$/i.test(data.code||""))throw new ApiError(502);
+   field.value=location.origin+"/#nurse-list="+data.code;
+   msg.textContent=rotateLink?"New link ready. The old name picker no longer works.":"Copy this link to share it.";
+   copy.disabled=rotate.disabled=false;rotate.dataset.confirm="";
+  }catch(e){
+   if(v!==state.version)return;
+   if(e.status===401){signout("Your session expired. Sign in again.");return;}
+   msg.textContent="The nurse link couldn’t load. Close and try again.";
+  }
+ }
+ await get(false);
 }
 function openStaffPin(person){
  const dialog=$("record-dialog"),v=state.version;
@@ -1048,6 +1086,31 @@ function openRecord(initialSlot){
  }else{setChoices();void loadSlots();schedDate.focus();}
 }
 const loginForm=$("login-form"),loginParent=loginForm.parentNode;
+const staffLinkCode=typeof location!=="undefined"&&/^#nurse-list=([0-9a-f-]{36})$/i.exec(location.hash)?.[1];
+async function loadStaffPicker(){
+ if(!staffLinkCode||!$("staff-role"))return;
+ const role=$("staff-role"),picker=$("staff-name-picker"),typed=$("email"),info=$("staff-picker-info");
+ role.value="nurse";role.disabled=true;
+ $("typed-signin-name").hidden=true;typed.required=false;typed.disabled=true;
+ $("picked-signin-name").hidden=false;picker.required=true;
+ $("password").placeholder="6-digit nurse PIN";$("password").autocomplete="off";
+ info.textContent="Getting the nurse names…";
+ try{
+  const rows=dataShape(await api("staff-picker",{method:"POST",data:{code:staffLinkCode},token:null}),"names");
+  for(const row of rows){
+   if(typeof row.name!=="string"||!/^[a-z0-9][a-z0-9 -]{0,39}$/.test(row.key||""))continue;
+   const option=el("option","",row.name);option.value=row.key;picker.append(option);
+  }
+  picker.disabled=false;
+  info.textContent=rows.length?"":"No nurse PINs have been set yet.";
+ }catch{
+  info.replaceChildren(document.createTextNode("This staff link can’t load. Ask Papa for the current link, or "),
+   el("a","","use regular sign-in."));
+  info.lastChild.href=location.pathname;
+ }
+}
+void loadStaffPicker();
+
 $("staff-role")?.addEventListener("change",()=>{
  const pwd=$("password"),nurse=$("staff-role").value==="nurse";
  pwd.value="";pwd.placeholder=nurse?"6-digit nurse PIN":"";
@@ -1062,9 +1125,10 @@ loginForm.addEventListener("submit",async e=>{
  err.hidden=true;submit.disabled=true;submit.textContent="Signing in…";
  const role=$("staff-role")?.value||"papa";
  const password=role==="nurse"?pwd.value.normalize("NFKC").trim():pwd.value;
- const typedName=role==="nurse"?name.value.normalize("NFKC").trim():name.value.trim();
+ const typedName=role==="nurse"?(staffLinkCode?$("staff-name-picker").value:name.value.normalize("NFKC").trim()):name.value.trim();
  const request={name:typedName,password,...(role!=="papa"?{role}:{})};
  try{
+  if(role==="nurse"&&staffLinkCode&&!typedName)throw new ApiError(400,"pick_nurse");
   if(role==="nurse"&&!/^\d{6}$/.test(password))throw new ApiError(400,"invalid_nurse_pin");
   const auth=await api("login",{method:"POST",data:request,token:null});
   request.password="";
@@ -1080,7 +1144,7 @@ loginForm.addEventListener("submit",async e=>{
    "You’re signed in. The sign-in message couldn’t be confirmed; let Papa know directly.":"");shell();void loadCare();
  }catch(ex){
   if(v!==state.version)return;
-  err.textContent=ex.code==="invalid_nurse_pin"?"Enter the nurse’s six-digit PIN, not Papa’s PIN.":ex.code==="staff_not_enabled"?"Therapist sign-in is not enabled yet.":ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
+  err.textContent=ex.code==="pick_nurse"?"Select your nurse name.":ex.code==="invalid_nurse_pin"?"Enter the nurse’s six-digit PIN, not Papa’s PIN.":ex.code==="staff_not_enabled"?"Therapist sign-in is not enabled yet.":ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
   err.hidden=false;
  }finally{
   request.password="";pwd.value="";submit.disabled=false;submit.textContent="Sign in";

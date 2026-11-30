@@ -57,7 +57,8 @@
     <option value="papa">Papa</option><option value="nurse">Nurse</option>
     <option value="pt">Physical Therapy (PT)</option><option value="ot">Occupational Therapy (OT)</option>
    </select></div>
-   <label for="email">Name</label><input id="email" name="email" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+   <div id="typed-signin-name"><label for="email">Name</label><input id="email" name="email" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+   <div id="picked-signin-name" hidden><label for="staff-name-picker">Nurse name</label><select id="staff-name-picker" disabled><option value="">Select your name</option></select><p class="muted" id="staff-picker-info"></p></div>
    <label for="password">PIN</label><input id="password" name="password" type="password" inputmode="numeric" autocomplete="current-password" required>
    <p id="login-error" class="error" role="alert" hidden></p>
    <button id="login-submit" class="button primary" type="submit">Sign in</button>
