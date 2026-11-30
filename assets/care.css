@@ -274,3 +274,17 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .message-response-status:empty{display:none}
 .message-archive{margin-top:15px;border-top:1px solid var(--season-border,#d8cfe4);padding-top:9px}
 .message-archive summary{cursor:pointer;min-height:44px;padding:9px 0;font-weight:700}
+
+/* Staff Christmas uses a few soft snowflakes instead of the Christmas sparkles. */
+[data-care-theme-scope="staff"][data-care-theme="christmas"] .seasonal-christmas{display:none}
+[data-care-theme-scope="staff"][data-care-theme="christmas"] .seasonal-winter{display:block}
+[data-care-theme-scope="staff"][data-care-theme="christmas"] .seasonal-winter svg{
+ color:#8e4e67;stroke-width:1.4;animation:icare-christmas-drift 4.75s var(--staff-snow-delay,0s) linear 1 both;
+}
+[data-care-theme-scope="staff"][data-care-theme="christmas"] .seasonal-winter svg:nth-child(even){color:#397568;--staff-snow-delay:.12s}
+[data-care-theme-scope="staff"][data-care-theme="christmas"] .seasonal-winter svg:nth-child(3n){--staff-snow-delay:.24s}
+@keyframes icare-christmas-drift{
+ 0%{opacity:0;transform:translate3d(0,-9px,0) rotate(-8deg)}
+ 18%,68%{opacity:.68}
+ 100%{opacity:0;transform:translate3d(var(--drift),38px,0) rotate(14deg)}
+}

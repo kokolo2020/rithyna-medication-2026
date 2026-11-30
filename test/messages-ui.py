@@ -65,6 +65,7 @@ with sync_playwright() as p:
    page.locator('#password').fill('123456')
    page.get_by_role('button',name='Sign in',exact=True).click()
    expect(page.get_by_role('button',name='Messages',exact=True)).to_be_visible()
+   expect(page.get_by_role('combobox',name='Theme',exact=True)).to_have_value('christmas' if role=='nurse' else 'classic')
   signin('papa')
   page.locator('[data-route=team]:visible').click()
   page.get_by_role('button',name='Message link for Fixture PT').click()

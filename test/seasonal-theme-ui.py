@@ -88,9 +88,24 @@ with sync_playwright() as p:
         if MESSAGING:
             page.goto(f'http://127.0.0.1:{httpd.server_port}/#therapist-message={LINK}')
             expect(page.get_by_role('heading',name='Message Papa',exact=True)).to_be_visible()
-            expect(control).to_have_value('classic')
+            expect(control).to_have_value('christmas')
+            expect(page.locator('html')).to_have_attribute('data-care-theme-scope','staff')
+            if motion != 'reduce':
+                assert page.locator('.seasonal-winter svg').first.evaluate('(e)=>getComputedStyle(e).animationName') == 'icare-christmas-drift'
+                expect(page.locator('.seasonal-christmas')).to_be_hidden()
             control.select_option('christmas')
             assert page.locator('.therapist-entry').evaluate('(e)=>getComputedStyle(e).backgroundColor') == 'rgb(255, 253, 251)'
+        page.goto(f'http://127.0.0.1:{httpd.server_port}/')
+        expect(control).to_have_value('classic')
+        role=page.locator('#staff-role')
+        for name in ('pt','ot','nurse'):
+            role.select_option(name)
+            expect(control).to_have_value('christmas')
+        control.select_option('winter')
+        role.select_option('papa')
+        expect(control).to_have_value('classic')
+        role.select_option('nurse')
+        expect(control).to_have_value('winter')
         page.close()
     browser.close()
 httpd.shutdown()

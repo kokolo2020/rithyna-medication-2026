@@ -2,22 +2,34 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const themePicker=$("care-theme");
+const themes={classic:"#3d247c",winter:"#17486f",christmas:"#741c34"};
+const themeChoices={papa:null,staff:null};
+const isTheme=value=>Object.prototype.hasOwnProperty.call(themes,value);
+const themeKey=scope=>scope==="staff"?"icare-staff-theme":"icare-theme";
+let themeScope=null;
+function applyTheme(value){
+ document.documentElement.dataset.careTheme=value;
+ themePicker.value=value;
+ document.querySelector('meta[name="theme-color"]')?.setAttribute("content",themes[value]);
+}
+function setThemeScope(scope){
+ if(!themePicker||scope===themeScope)return;
+ themeScope=scope;
+ document.documentElement.dataset.careThemeScope=scope;
+ applyTheme(themeChoices[scope]||(scope==="staff"?"christmas":"classic"));
+}
 if(themePicker){
- const key="icare-theme";
- const themes={classic:"#3d247c",winter:"#17486f",christmas:"#741c34"};
- let saved="classic";
- try{saved=localStorage.getItem(key)||"classic";}catch{}
- const applyTheme=value=>{
-  const name=Object.prototype.hasOwnProperty.call(themes,value)?value:"classic";
-  document.documentElement.dataset.careTheme=name;
-  themePicker.value=name;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content",themes[name]);
-  return name;
- };
- applyTheme(saved);
+ for(const scope of ["papa","staff"]){
+  try{const saved=localStorage.getItem(themeKey(scope));if(isTheme(saved))themeChoices[scope]=saved;}catch{}
+ }
+ const hash=typeof location==="undefined"?"":location.hash;
+ setThemeScope(/^#(?:nurse-list|therapist-message)=/.test(hash)?"staff":"papa");
  themePicker.addEventListener("change",()=>{
-  const name=applyTheme(themePicker.value);
-  try{localStorage.setItem(key,name);}catch{}
+  if(!isTheme(themePicker.value))return;
+  const value=themePicker.value;
+  themeChoices[themeScope]=value;
+  applyTheme(value);
+  try{localStorage.setItem(themeKey(themeScope),value);}catch{}
  });
 }
 const state = {
@@ -101,7 +113,13 @@ async function staffSignins(){
   const target=$("staff-signins");if(v===state.version&&target)target.replaceChildren(el("p","muted","Sign-in messages are unavailable."));
  }
 }
+function syncThemeScope(){
+ const role=state.member?.role||$("staff-role")?.value;
+ const hash=typeof location==="undefined"?"":location.hash;
+ setThemeScope(["nurse","pt","ot"].includes(role)||/^#(?:nurse-list|therapist-message)=/.test(hash)?"staff":"papa");
+}
 function shell(){
+ syncThemeScope();
  const ready=!!state.member;
  for(const routeName of ["notes","calendar","team"])
   for(const n of document.querySelectorAll('[data-route="'+routeName+'"]'))n.hidden=!state.scheduleAdmin;
@@ -1365,6 +1383,7 @@ async function loadStaffPicker(){
 if(currentTherapistKey!==undefined)void therapistEntry(currentTherapistKey);else void loadStaffPicker();
 
 $("staff-role")?.addEventListener("change",()=>{
+ syncThemeScope();
  const pwd=$("password"),nurse=$("staff-role").value==="nurse";
  pwd.value="";pwd.placeholder=nurse?"6-digit nurse PIN":"";
  pwd.autocomplete=nurse?"off":"current-password";
