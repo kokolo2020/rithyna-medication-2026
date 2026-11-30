@@ -83,7 +83,10 @@ async function run(role,quick=""){
   }else{
    assert.deepEqual(recordRequests[0],{slotId:"slot-a",scheduledDate:"2042-08-06",actualDate:"2042-08-06",actualTime:"12:01"});
    if(quick==="success"||quick==="remaining"){
-    assert.doesNotMatch(root.workspace.textContent,/Fictional A/);
+    const pendingCards=walk(root.workspace,n=>n.className==="doses");
+    assert.doesNotMatch(pendingCards?.textContent||"",/Fictional A/);
+    const timeline=walk(root.workspace,n=>n.className==="progress-timeline");
+    assert.match(timeline.textContent,/12:01.*Given.*Fictional A/);
     if(quick==="remaining"){
      assert.match(root.workspace.textContent,/Fictional B/);
      assert.match(root.workspace.textContent,/1 of 2 scheduled slots recorded/);
@@ -115,9 +118,9 @@ async function run(role,quick=""){
  assert.equal(recordRequests[0].actualDate,"2042-08-06");
  assert.equal(recordRequests[0].givenById,role==="papa"?"nurse-other":undefined);
  assert.equal(findText(root["workspace"],"Confirm given"),undefined);
- assert.doesNotMatch(root["workspace"].textContent,/Fictional A/);
+ assert.match(walk(root.workspace,n=>n.className==="progress-timeline").textContent,/08:02.*Given.*Fictional A/);
  assert.match(root["workspace"].textContent,/No doses left to record today/);
- assert.match(root["workspace"].textContent,/All scheduled slots recorded/);
+ assert.match(root["workspace"].textContent,/Today’s progress/);
  assert.match(root["workspace"].textContent,/1 of 1 scheduled slots recorded/);
  findText(root["workspace"],"View records").emit("click");
  assert.match(root["workspace"].textContent,role==="papa"?/Given by Another Nurse · Logged by Demo Parent/:/Given by Demo Nurse · Logged by Demo Nurse/);

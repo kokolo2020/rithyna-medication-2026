@@ -53,3 +53,17 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .note-medication summary{cursor:pointer;font-weight:700;color:var(--deep);min-height:28px}
 .note-medication[open] summary{margin-bottom:7px}
 .note-medication .fields{margin-top:9px}
+
+.day-progress{display:block;padding:16px}
+.day-progress>p{margin:10px 0 0}
+.day-progress-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center}
+.progress-timeline{list-style:none;padding:0;margin:12px 0 0;border-top:1px solid var(--line)}
+.progress-event{display:grid;grid-template-columns:minmax(46px,auto) minmax(0,1fr);gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
+.progress-event:last-child{border-bottom:0;padding-bottom:0}
+.progress-event time{font-size:.84rem;font-weight:800;color:var(--deep);font-variant-numeric:tabular-nums}
+.progress-event-copy{min-width:0;overflow-wrap:anywhere}
+.progress-event-head{display:flex;gap:6px 9px;align-items:baseline;flex-wrap:wrap}
+.progress-type{font-weight:700;font-size:.7rem;color:var(--ok);background:var(--mint);padding:2px 6px;border-radius:99px}
+.progress-event.note .progress-type{color:var(--deep);background:var(--lav)}
+.progress-event .entry-note,.progress-event .meds{margin-top:4px}
+@media(max-width:420px){.day-progress-head>.button{grid-column:2;justify-self:start}.progress-event{gap:8px}}
