@@ -1,7 +1,7 @@
 import test from "node:test";import assert from "node:assert/strict";
 import {createLiveHandler} from "../netlify/functions/care-api.mjs";
 const papa="00000000-0000-0000-0000-000000000001",nurse="00000000-0000-0000-0000-000000000002";
-const directory="00000000-0000-0000-0000-000000000021",origin="https://icare-private-care.netlify.app";
+const directory="00000000-0000-0000-0000-000000000021",origin="https://care-fixture.invalid";
 const env={ICARE_LIVE_ORIGIN:origin,ICARE_LIVE_OWNER_ID:papa,ICARE_LIVE_OWNER_LOGIN:"owner@example.com",ICARE_LIVE_SUPABASE_URL:"https://fixture.invalid",ICARE_LIVE_SUPABASE_PUBLISHABLE_KEY:"fixture-key"};
 const reply=(x,s=200)=>Response.json(x,{status:s});
 test("live nurse scope, owner PIN setup, automatic message and audit access gates",async()=>{

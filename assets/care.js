@@ -491,23 +491,23 @@ function portraitImage(name,jpeg){
  }
  return el("span","nurse-portrait initials",initials||"?");
 }
+function portraitControl(name,title){
+ const avatar=el("span","nurse-avatar",portraitImage(name));
+ const photo=button("","pencil","icon-button",()=>openCalendarPhoto(name,avatar.dataset.hasPhoto==="yes"));
+ photo.setAttribute("aria-label","Edit nurse photo for "+name);
+ const v=state.version, location=state.route;
+ void api("calendar-photo",{name}).then(({jpeg})=>{
+  if(v!==state.version||state.route!==location)return;
+  if(jpeg){avatar.replaceChildren(portraitImage(name,jpeg));avatar.dataset.hasPhoto="yes";}
+ }).catch(()=>{});
+ return el("div","plan-nurse",avatar,title,photo);
+}
 function planRows(rows,emptyText,{portraits=true}={}){
  if(!rows.length)return el("p","muted",emptyText);
  const list=el("ul","care-plan-rows");
  for(const row of rows){
   const name=val(row.label,"Unnamed plan"),title=el("div","",el("strong","",name),el("small","muted",planTypes[row.kind]||"Plan"));
-  let lead=title;
-  if(row.kind==="nurse"&&portraits){
-   const avatar=el("span","nurse-avatar",portraitImage(name));
-   const photo=button("","pencil","icon-button",()=>openCalendarPhoto(name,avatar.dataset.hasPhoto==="yes"));
-   photo.setAttribute("aria-label","Edit nurse photo for "+name);
-   lead=el("div","plan-nurse",avatar,title,photo);
-   const v=state.version;
-   void api("calendar-photo",{name}).then(({jpeg})=>{
-    if(v!==state.version||state.route!=="calendar")return;
-    if(jpeg){avatar.replaceChildren(portraitImage(name,jpeg));avatar.dataset.hasPhoto="yes";}
-   }).catch(()=>{});
-  }
+  const lead=row.kind==="nurse"&&portraits?portraitControl(name,title):title;
   list.append(el("li","",lead,el("span","plan-hours",hm(row.starts)?
    hm(row.starts)+(hm(row.ends)?"–"+hm(row.ends):""):"Hours not provided")));
  }
@@ -535,8 +535,8 @@ async function careJpeg(file,crop=true){
  throw Error("That image is too detailed. Try a smaller photo.");
 }
 function openCalendarPhoto(name,hasPhoto){
- const dialog=$("record-dialog"),v=state.version;
- if(dialog.open||state.route!=="calendar"||!state.scheduleAdmin)return;
+ const dialog=$("record-dialog"),v=state.version, location=state.route;
+ if(dialog.open||!["calendar","team"].includes(location)||!state.scheduleAdmin)return;
  const title=el("h2","","Nurse photo");title.id="record-title";
  const file=input("file","calendar-portrait");file.accept="image/jpeg,image/png,image/webp";
  const error=el("p","error");error.setAttribute("role","alert");error.hidden=true;
@@ -554,7 +554,9 @@ function openCalendarPhoto(name,hasPhoto){
    const out=await api("save-calendar-photo",{method:"POST",data:{name,jpeg}});
    if(v!==state.version)return;
    if(!out.saved)throw new ApiError(502);
-   dialog.close();say(remove?"Nurse photo removed.":"Nurse photo saved.");void loadCalendar();
+   dialog.close();say(remove?"Nurse photo removed.":"Nurse photo saved.");
+   if(state.route==="calendar")void loadCalendar();
+   if(state.route==="team")void loadDirectory();
   }catch(e){
    if(v!==state.version)return;
    if(e.status===401){signout("Your session expired. Sign in again.");return;}
@@ -563,7 +565,7 @@ function openCalendarPhoto(name,hasPhoto){
   }finally{busy=false;save.disabled=false;}
  };
  const remove=hasPhoto?button("Remove photo","trash","button",()=>void change(true)):null;
- const form=el("form","",title,el("p","",name),el("p","muted","Private photo. It will appear on calendar shifts with this nurse name."),
+ const form=el("form","",title,el("p","",name),el("p","muted","Private photo. It appears in Care Team and on calendar shifts with this nurse name."),
   label("Choose photo","person",file),error,el("div","actions",cancel,remove,save));
  form.addEventListener("submit",e=>{e.preventDefault();void change(false);});
  dialog.replaceChildren(form);dialog.showModal();
@@ -649,7 +651,9 @@ async function loadDirectory(){
     const remove=button("","trash","icon-button",()=>openDirectoryEditor("archive",person));
     edit.setAttribute("aria-label","Edit "+person.name);remove.setAttribute("aria-label","Remove "+person.name);
     const pin=kind==="nurse"&&state.staffPinAdmin?button("Set PIN","shield","button",()=>openStaffPin(person)):null;
-    entries.append(el("li","",el("strong","",person.name),el("div","record-title-line",pin,edit,remove)));
+    const name=el("strong","",person.name);
+    entries.append(el("li","team-listing",kind==="nurse"?portraitControl(person.name,name):name,
+     el("div","record-title-line team-listing-actions",pin,edit,remove)));
    }
    return group;
   };

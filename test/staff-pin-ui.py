@@ -26,7 +26,7 @@ with sync_playwright() as p:
    r.fulfill(json={'session':{'member':{'id':'synthetic','name':'Sample','role':current[0]},'scheduleAdmin':is_papa,'staffPinAdmin':is_papa},
    'schedule':{'date':'2042-08-31','serverNowMs':2283130890000,'slots':[]},'history':{'entries':[]},'members':{'members':[]},
    'directory':{'people':[{'id':'synthetic-directory','name':'Sample Nurse','role':'nurse','archived':False,'revision':0}]},
-   'staff-signins':{'events':[{'name':'Sample Nurse','signedInAt':'2042-08-31T01:02:00Z'}]}}[act])
+   'calendar-photo':{'jpeg':None},'staff-signins':{'events':[{'name':'Sample Nurse','signedInAt':'2042-08-31T01:02:00Z'}]}}[act])
   page.route('**/.netlify/functions/care-api?*',route)
   page.goto(f'http://127.0.0.1:{httpd.server_port}/')
   page.locator('#email').fill('Papa');page.locator('#password').fill('synthetic');page.locator('#login-submit').click()

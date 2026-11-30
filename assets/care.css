@@ -134,3 +134,6 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .note-gallery-panel{display:grid;gap:12px;padding:18px}
 .care-note-gallery{display:grid;gap:10px}
 .care-note-gallery img{display:block;width:100%;max-height:65vh;object-fit:contain;border-radius:9px;background:#171329}
+.care-plan-rows .team-listing{flex-wrap:wrap}
+.team-listing .team-listing-actions{margin-inline-start:auto}
+@media(max-width:480px){.team-listing .team-listing-actions{flex-wrap:wrap}}
