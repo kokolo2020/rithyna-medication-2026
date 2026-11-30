@@ -4,7 +4,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
   ["login", "POST"], ["session", "GET"], ["schedule", "GET"],
-  ["history", "GET"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["add-note","POST"], ["roster","GET"], ["roster-change","POST"], ["therapy-login","POST"], ["therapy","GET"], ["therapy-update","POST"]
+  ["history", "GET"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["add-note","POST"], ["roster","GET"], ["roster-change","POST"], ["current-nurse-card","GET"], ["nurse-photo","POST"], ["therapy-login","POST"], ["therapy","GET"], ["therapy-update","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
 const bangkokDay = (instant) => {
@@ -27,6 +27,12 @@ const fail = (status, error, code, headers) => respond(status, {error, code}, he
 const unavailable = () => fail(503, "The care service is temporarily unavailable.", "unavailable");
 const unauthenticated = () => fail(401, "Please sign in again.", "not_signed_in");
 const forbidden = () => fail(403, "This account is not allowed to do that.", "forbidden");
+
+function validPortrait(jpeg){
+ if(typeof jpeg!=="string"||jpeg.length>60000||!/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(jpeg))return false;
+ const b=Buffer.from(jpeg,"base64");
+ return b.length>=16&&b[0]===255&&b[1]===216&&b.at(-2)===255&&b.at(-1)===217;
+}
 
 function realDate(value) {
   if (typeof value !== "string" || !DATE.test(value) || value < "2000-01-01") return false;
@@ -77,14 +83,14 @@ function entry(row) {
   };
 }
 
-async function readBody(request) {
+async function readBody(request, limit=MAX_BODY) {
   const contentType = request.headers.get("content-type") || "";
   if (!/^application\/json(?:\s*;|$)/i.test(contentType)) return null;
   const len = Number(request.headers.get("content-length") || 0);
-  if (len > MAX_BODY) return null;
+  if (len > limit) return null;
   try {
     const raw = await request.text();
-    if (Buffer.byteLength(raw) > MAX_BODY) return null;
+    if (Buffer.byteLength(raw) > limit) return null;
     const body = JSON.parse(raw);
     return body && typeof body === "object" && !Array.isArray(body) ? body : null;
   } catch { return null; }
@@ -194,6 +200,22 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
 
       const canRoster = rosterEnabled && (actor.role==="nurse" || lookup.rosterAdmin);
       if (action === "session") return respond(200, {member:actor,...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),...(canRoster?{rosterEnabled:true}:{})});
+      if(action==="current-nurse-card"||action==="nurse-photo"){
+        if(!canRoster||!lookup.rosterAdmin)return forbidden();
+        if(action==="current-nurse-card"){
+          const r=await upstream("/rest/v1/rpc/care_current_nurse_card",{token,body:{}});
+          if(!r.ok)return unavailable();
+          if(r.data===null)return respond(200,{card:null});
+          const {name,jpeg,ends}=r.data||{};
+          if(typeof name!=="string"||typeof ends!=="string"||!TIME.test(ends))return unavailable();
+          return respond(200,{card:{name,ends,jpeg:validPortrait(jpeg)?jpeg:null}});
+        }
+        const {nurseId,jpeg}=await readBody(request,62000)||{};
+        if(typeof nurseId!=="string"||!UUID.test(nurseId)||(jpeg!==null&&!validPortrait(jpeg)))return bodyInvalid("Choose an eligible nurse and a valid portrait.");
+        const r=await upstream("/rest/v1/rpc/care_put_nurse_photo",{token,body:{p_nurse:nurseId,p_jpeg:jpeg}});
+        if(r.status===403||r.data?.code==="42501")return forbidden();
+        return r.ok&&r.data===true?respond(200,{saved:true}):unavailable();
+      }
       if (action === "roster" || action === "roster-change") {
         if (!canRoster) return forbidden();
         if (action === "roster") {

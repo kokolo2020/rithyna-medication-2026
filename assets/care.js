@@ -10,7 +10,7 @@ const dateFmt = new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",mont
 const timeFmt = new Intl.DateTimeFormat("en-GB",{timeZone:tz,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 const niceDay = new Intl.DateTimeFormat("en-GB",{timeZone:"UTC",weekday:"short",day:"numeric",month:"short",year:"numeric"});
 const showDate = x => /^\d{4}-\d{2}-\d{2}$/.test(x||"") ? niceDay.format(new Date(x+"T12:00:00Z")) : "Unknown date";
-let clockAnchor=null;
+let clockAnchor=null, nurseCardRead=0, nurseCardChecked=0, nurseCardEnd="";
 function clearNoteDraft(){state.noteDraft="";state.noteMedName="";state.noteMedAmount="";state.noteMedOpen=false;state.noteWhen=null;state.noteRetry=null;}
 
 const now = () => {
@@ -58,7 +58,7 @@ async function api(action,{method="GET",data,token=state.token,date}={}) {
  return json;
 }
 function signout(message="") {
- clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
+ clockAnchor=null;clearNurseCard();clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
  state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.route="today";state.load="idle";state.day="";state.rosterEnabled=false;state.rosterRead++;state.uncertain=new Set();state.confirming=new Set();
  if($("record-dialog").open)$("record-dialog").close();
  $("record-dialog").replaceChildren();$("workspace").replaceChildren();$("password").value="";
@@ -102,7 +102,7 @@ async function loadCare({silent=false}={}){
    const field=$(id);if(field)field.max=date;
   }
   for(const row of state.rows)state.uncertain.delete(requestKey(row.slotId,row.scheduledDate));
-  render();return true;
+  render();if(!silent)void loadCurrentNurse();return true;
  }catch(e){
   if(v!==state.version||read!==state.read)return false;
   if(e.status===401){signout("Your session expired. Sign in again.");return false;}
@@ -252,6 +252,74 @@ function render(){
  syncClock();
 }
 
+function clearNurseCard(){
+ nurseCardRead++;nurseCardChecked=0;nurseCardEnd="";
+ const panel=$("current-nurse-card");if(panel){panel.hidden=true;panel.replaceChildren();}
+}
+async function loadCurrentNurse(){
+ const panel=$("current-nurse-card");
+ if(!panel||!state.rosterEnabled||state.member?.role!=="papa")return;
+ const session=state.version,request=++nurseCardRead;
+ nurseCardChecked=performance.now();nurseCardEnd="";
+ panel.hidden=true;panel.replaceChildren();
+ try{
+  const {card}=await api("current-nurse-card");
+  if(session!==state.version||request!==nurseCardRead)return;
+  if(!card){panel.replaceChildren(el("strong","","Nurse on duty"),el("p","muted","No confirmed shift right now"));panel.hidden=false;return;}
+  if(!card.name||!hm(card.ends)||card.ends<=now().time)return;
+  const portrait=el("div","nurse-initials",card.name.trim().split(/\s+/).slice(0,2).map(x=>x[0]).join("").toUpperCase());
+  if(typeof card.jpeg==="string"&&card.jpeg.length<=60000&&/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(card.jpeg)){
+   const photo=el("img","nurse-photo");photo.alt="";photo.src="data:image/jpeg;base64,"+card.jpeg;
+   photo.addEventListener("load",()=>{if(portrait.isConnected)portrait.replaceChildren(photo);},{once:true});
+  }
+  panel.replaceChildren(el("strong","","Nurse on duty"),el("div","nurse-sidebar-person",portrait,
+    el("div","",el("strong","",card.name),el("p","muted","Until "+card.ends+" · Bangkok"))));
+  nurseCardEnd=card.ends;panel.hidden=false;
+ }catch{/* Do not display stale coverage when the service is unreachable. */}
+}
+
+async function shrinkNursePhoto(file){
+ if(!file||file.size>10000000||!["image/jpeg","image/png","image/webp","image/heic","image/heif"].includes(file.type))
+   throw new Error("Choose a supported image under 10 MB.");
+ const src=await new Promise((resolve,reject)=>{const f=new FileReader();f.onload=()=>resolve(f.result);f.onerror=reject;f.readAsDataURL(file);});
+ const im=await new Promise((resolve,reject)=>{const e=new Image();e.onload=()=>resolve(e);e.onerror=reject;e.src=src;});
+ const edge=Math.min(im.naturalWidth,im.naturalHeight);
+ if(edge<16||im.naturalWidth*im.naturalHeight>80000000)throw new Error("Choose a smaller photo.");
+ const canvas=document.createElement("canvas");canvas.width=canvas.height=Math.min(224,edge);
+ const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);
+ ctx.drawImage(im,(im.naturalWidth-edge)/2,(im.naturalHeight-edge)/2,edge,edge,0,0,canvas.width,canvas.height);
+ const jpeg=canvas.toDataURL("image/jpeg",.78).split(",")[1];
+ if(!jpeg||jpeg.length>60000)throw new Error("Choose a smaller photo.");
+ return jpeg;
+}
+function nursePhotoManager(staff,current){
+ if(!staff.length)return null;
+ const box=el("details","card nurse-photo-manager"),select=el("select"),file=input("file","nurse-portrait");
+ select.id="photo-nurse";file.accept="image/*";
+ for(const m of staff){const o=el("option","",m.name);o.value=m.id;select.append(o);}
+ let busy=false;
+ const submit=button("Save photo","check","button primary",()=>void save(false));
+ const remove=button("Remove photo",null,"button",()=>{if(window.confirm("Remove this nurse’s photo?"))void save(true);});
+ async function save(deleting){
+  if(busy||!current())return;
+  const nurseId=select.value;busy=true;submit.disabled=remove.disabled=select.disabled=file.disabled=true;
+  try{
+   if(!deleting&&!file.files?.[0]){say("Choose a nurse photo first.",true);return;}
+   const jpeg=deleting?null:await shrinkNursePhoto(file.files[0]);
+   if(!current())return;
+   const res=await api("nurse-photo",{method:"POST",data:{nurseId,jpeg}});
+   if(!current())return;
+   if(res?.saved!==true)throw new Error();
+   file.value="";say(deleting?"Nurse photo removed.":"Nurse photo saved.");void loadCurrentNurse();
+  }catch(e){if(current())say(e.message&&e.message!=="Request failed"?e.message:"Photo could not be saved. Try a JPEG or PNG.",true);}
+  finally{busy=false;submit.disabled=remove.disabled=select.disabled=file.disabled=false;}
+ }
+ box.append(el("summary","","Manage nurse photos"),
+  el("p","muted","Use a photo the nurse agrees to share. It is shown in the private sidebar during their confirmed shift."),
+  label("Nurse","person",select),label("Portrait photo","person",file),el("div","actions",submit,remove));
+ return box;
+}
+
 async function loadRoster(start=now().day.slice(0,7)+"-01"){
  const root=$("workspace"),v=state.version,r=++state.rosterRead;
  const current=()=>v===state.version&&r===state.rosterRead&&state.route==="roster";
@@ -271,6 +339,7 @@ async function loadRoster(start=now().day.slice(0,7)+"-01"){
   const papa=state.member.role==="papa";
   const staff=papa ? dataShape(await api("members"),"members").filter(x=>x.role==="nurse") : [];
   if(!current())return;
+  const photos=papa?nursePhotoManager(staff,current):null;if(photos)feed.before?.(photos);
   const list=[];
   const limit=new Date(Date.parse(today)+62*864e5).toISOString().slice(0,10);
   const d=new Date(start+"T00:00:00Z");
@@ -291,7 +360,7 @@ async function loadRoster(start=now().day.slice(0,7)+"-01"){
     if(busy||!current())return;
     busy=true;paint();
     try{await api("roster-change",{method:"POST",data:{day,revision,change,...payload}});
-      if(current()){say(change==="assign"?"Shifts saved.":"Shift confirmed.");void loadRoster(start);}
+      if(current()){say(change==="assign"?"Shifts saved.":"Shift confirmed.");void loadCurrentNurse();void loadRoster(start);}
     }catch(e){
       if(!current())return;if(e.status===401){signout("Your session expired. Sign in again.");return;}
       if(e.status===400){busy=false;feedback.textContent="Check the shift times and try again.";paint();return;}
@@ -706,6 +775,8 @@ for(const b of document.querySelectorAll("[data-route]"))b.addEventListener("cli
 $("toggle-nav").addEventListener("click",()=>{state.collapsed=!state.collapsed;shell();});
 setInterval(()=>{
  syncClock();
+ if(state.member&&state.rosterEnabled&&state.member.role==="papa"&&
+   (nurseCardEnd&&nurseCardEnd<=now().time||performance.now()-nurseCardChecked>=60000))void loadCurrentNurse();
  if(state.member&&state.load==="ready"&&state.day!==now().day&&!$("record-dialog").open)void loadCare();
 },15000);
 document.addEventListener("visibilitychange",()=>{

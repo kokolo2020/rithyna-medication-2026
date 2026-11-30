@@ -290,3 +290,29 @@ test("therapy pilot uses a separate authorized endpoint; live flag defaults off"
   assert.equal((await handler(req("therapy-update",{body:{visitId:s,version:0,kind:"arrived",note:" @sample "}}))).status,200);
   assert.deepEqual(calls.at(-1).body,{p_visit:s,p_version:0,p_kind:"arrived",p_note:"@sample"});
 });
+
+test("profile portrait is visible and writable only to a roster-admin Papa", async () => {
+ const jpeg=Buffer.from([255,216,255,...Array(15).fill(20),255,217]).toString("base64");
+ let role="papa";const calls=[];
+ const transport=async (raw,opts)=>{
+  const url=new URL(raw);
+  if(url.pathname==="/auth/v1/user")return json({id:a,app_metadata:{icare_schedule_admin:true}});
+  if(url.pathname==="/rest/v1/care_members")return json([member(role)]);
+  calls.push({url:url.pathname,body:JSON.parse(opts.body)});
+  if(url.pathname.endsWith("care_current_nurse_card"))return json({name:"Fictional nurse",jpeg,ends:"21:00"});
+  if(url.pathname.endsWith("care_put_nurse_photo"))return json(true);
+  assert.fail(url.pathname);
+ };
+ const off=createHandler({env:cfg,transport});
+ const on=createHandler({env:cfg,transport,rosterEnabled:true});
+ assert.equal((await off(req("current-nurse-card"))).status,403);
+ assert.equal((await on(req("current-nurse-card",{token:false}))).status,401);
+ assert.deepEqual(await (await on(req("current-nurse-card"))).json(),{card:{name:"Fictional nurse",jpeg,ends:"21:00"}});
+ assert.equal((await on(req("nurse-photo",{body:{nurseId:b,jpeg:"<svg></svg>"}}))).status,400);
+ assert.equal((await on(req("nurse-photo",{body:{nurseId:b,jpeg}}))).status,200);
+ assert.deepEqual(calls.at(-1).body,{p_nurse:b,p_jpeg:jpeg});
+ role="nurse";
+ assert.equal((await on(req("current-nurse-card"))).status,403);
+ assert.equal((await on(req("nurse-photo",{body:{nurseId:b,jpeg:null}}))).status,403);
+ assert.equal(calls.length,2);
+});

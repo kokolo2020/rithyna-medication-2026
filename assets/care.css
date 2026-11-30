@@ -126,3 +126,14 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .history-day-count{float:right;font-size:.8rem;color:var(--muted);margin-inline-start:5px}
 .history-entry-list{border-top:1px solid var(--line);padding:10px;gap:8px;background:#faf8fe;border-radius:0 0 19px 19px}
 .history-entry-list .entry{box-shadow:none}
+
+.sidebar-nurse{border:1px solid var(--line);border-radius:13px;padding:10px;background:#faf8fe;font-size:.79rem;margin:3px 0}
+.sidebar-nurse p{margin:2px 0 0}
+.nurse-sidebar-person{display:flex;gap:8px;align-items:center;margin-top:9px}
+.nurse-sidebar-person>div:last-child{min-width:0;overflow-wrap:anywhere}
+.nurse-initials{width:46px;height:46px;flex:0 0 auto;display:grid;place-items:center;background:var(--lav);color:var(--deep);font-weight:800;border-radius:50%;overflow:hidden}
+.nurse-photo{width:100%;height:100%;object-fit:cover}
+.nurse-photo-manager{padding:12px;margin:10px 0}
+.nurse-photo-manager summary{cursor:pointer;font-weight:700;color:var(--deep)}
+.nurse-photo-manager .field{margin:8px 0}
+.nurse-photo-manager .actions{display:flex;gap:8px;flex-wrap:wrap}
