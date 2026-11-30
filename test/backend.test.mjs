@@ -251,3 +251,43 @@ test("calendar is owner-only and tomorrow is computed in Bangkok across a month 
  assert.equal(data.tomorrow,"2042-09-01");assert.equal(data.tomorrowEvents[0].starts,"08:00");
  assert.deepEqual(calls,[["gte.2042-08-01","lt.2042-09-01"],["eq.2042-09-01"]]);
 });
+
+test("therapist portraits only use the private active PT or OT listing and require Papa",async()=>{
+ const calls=[];
+ let role="papa", actorId=a, admin=true, present=true, jpeg=null;
+ const transport=async(raw,opts)=>{
+  const u=new URL(raw);
+  if(u.pathname==="/auth/v1/user")return json({id:actorId,app_metadata:{icare_schedule_admin:admin}});
+  if(u.pathname==="/rest/v1/care_members")return json([{...member(role),user_id:actorId}]);
+  assert.equal(u.pathname,"/rest/v1/care_directory");
+  assert.equal(u.searchParams.get("id"),"eq."+b);
+  assert.equal(u.searchParams.get("archived"),"eq.false");
+  assert.equal(u.searchParams.get("role"),"in.(pt,ot)");
+  calls.push(opts.method);
+  if(!present)return json([]);
+  if(opts.method==="PATCH"){jpeg=JSON.parse(opts.body).therapist_jpeg;return json([{id:b}]);}
+  return json([{therapist_jpeg:jpeg}]);
+ };
+ const handler=createLiveHandler({transport,env:{
+  ICARE_LIVE_ORIGIN:"https://ui.invalid",ICARE_LIVE_OWNER_ID:a,ICARE_LIVE_OWNER_LOGIN:"owner@example.invalid",
+  ICARE_LIVE_SUPABASE_URL:cfg.SUPABASE_URL,ICARE_LIVE_SUPABASE_PUBLISHABLE_KEY:cfg.SUPABASE_ANON_KEY}});
+ const photo="/9j/"+"A".repeat(20);
+ const read=()=>handler(req("therapist-photo&id="+b));
+ const write=(value,id=b)=>handler(req("save-therapist-photo",{body:{id,jpeg:value}}));
+ assert.equal((await write(photo)).status,200);
+ assert.deepEqual(await (await read()).json(),{jpeg:photo});
+ assert.equal((await write(null)).status,200);
+ assert.deepEqual(await (await read()).json(),{jpeg:null});
+ assert.equal((await write("malformed")).status,400);
+ assert.equal((await write(photo,"not-an-id")).status,400);
+ present=false;
+ assert.equal((await read()).status,404);
+ assert.equal((await write(photo)).status,404);
+ for(const change of [{actorId:b,role:"papa",admin:true},{actorId:a,role:"nurse",admin:true},{actorId:a,role:"papa",admin:false}]){
+  ({actorId,role,admin}=change);
+  assert.equal((await read()).status,403);
+  assert.equal((await write(photo)).status,403);
+ }
+ assert.equal((await handler(req("therapist-photo&id="+b,{token:false}))).status,401);
+ assert.equal(calls.length,6);
+});

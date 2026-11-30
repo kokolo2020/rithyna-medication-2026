@@ -491,15 +491,19 @@ function portraitImage(name,jpeg){
  }
  return el("span","nurse-portrait initials",initials||"?");
 }
-function portraitControl(name,title){
+function portraitControl(name,title,person){
+ const therapist=person&&["pt","ot"].includes(person.role);
+ const subject=therapist?"therapist":"nurse";
  const avatar=el("span","nurse-avatar",portraitImage(name));
- const photo=button("","pencil","icon-button",()=>openCalendarPhoto(name,avatar.dataset.hasPhoto==="yes"));
- photo.setAttribute("aria-label","Edit nurse photo for "+name);
+ const caption="Edit "+subject+" photo for "+name;
+ const photo=button("",therapist?"camera":"pencil","icon-button",()=>openCalendarPhoto(name,avatar.dataset.hasPhoto==="yes",therapist?person:null));
+ photo.title=caption;photo.setAttribute("aria-label",caption);
+ photo.disabled=true;
  const v=state.version, location=state.route;
- void api("calendar-photo",{name}).then(({jpeg})=>{
+ void api(therapist?"therapist-photo":"calendar-photo",therapist?{id:person.id}:{name}).then(({jpeg})=>{
   if(v!==state.version||state.route!==location)return;
   if(jpeg){avatar.replaceChildren(portraitImage(name,jpeg));avatar.dataset.hasPhoto="yes";}
- }).catch(()=>{});
+ }).catch(()=>{}).finally(()=>{photo.disabled=false;});
  return el("div","plan-nurse",avatar,title,photo);
 }
 function planRows(rows,emptyText,{portraits=true}={}){
@@ -534,38 +538,40 @@ async function careJpeg(file,crop=true){
  }
  throw Error("That image is too detailed. Try a smaller photo.");
 }
-function openCalendarPhoto(name,hasPhoto){
+function openCalendarPhoto(name,hasPhoto,person){
+ const subject=person?"Therapist":"Nurse";
  const dialog=$("record-dialog"),v=state.version, location=state.route;
- if(dialog.open||!["calendar","team"].includes(location)||!state.scheduleAdmin)return;
- const title=el("h2","","Nurse photo");title.id="record-title";
+ if(dialog.open||!["calendar","team"].includes(location)||!state.scheduleAdmin||(person&&location!=="team"))return;
+ const title=el("h2","",subject+" photo");title.id="record-title";
  const file=input("file","calendar-portrait");file.accept="image/jpeg,image/png,image/webp";
  const error=el("p","error");error.setAttribute("role","alert");error.hidden=true;
  const save=el("button","button primary","Save photo");save.type="submit";
  const cancel=button("Cancel",null,"button",()=>dialog.close());
  let busy=false;
+ const active=()=>v===state.version&&state.route===location&&dialog.open&&dialog.contains(file);
  const change=async remove=>{
-  if(busy)return;
+  if(busy||!active())return;
   busy=true;save.disabled=true;error.hidden=true;
   try{
    let jpeg=null;
    if(!remove)try{jpeg=await careJpeg(file.files[0]);}
    catch(e){throw new ApiError(400,e.message||"Choose a readable image.");}
-   if(v!==state.version||!dialog.open)return;
-   const out=await api("save-calendar-photo",{method:"POST",data:{name,jpeg}});
-   if(v!==state.version)return;
+   if(!active())return;
+   const out=await api(person?"save-therapist-photo":"save-calendar-photo",{method:"POST",data:person?{id:person.id,jpeg}:{name,jpeg}});
+   if(!active())return;
    if(!out.saved)throw new ApiError(502);
-   dialog.close();say(remove?"Nurse photo removed.":"Nurse photo saved.");
+   dialog.close();say(subject+(remove?" photo removed.":" photo saved."));
    if(state.route==="calendar")void loadCalendar();
    if(state.route==="team")void loadDirectory();
   }catch(e){
-   if(v!==state.version)return;
+   if(!active())return;
    if(e.status===401){signout("Your session expired. Sign in again.");return;}
-   error.textContent=e.status===400?e.code||"Check the image.":"The change could not be verified. Refresh Calendar before retrying.";
+   error.textContent=e.status===400?e.code||"Check the image.":e.status===404?"This profile is no longer available. Refresh Care Team.":"The change could not be verified. Refresh before retrying.";
    error.hidden=false;
   }finally{busy=false;save.disabled=false;}
  };
  const remove=hasPhoto?button("Remove photo","trash","button",()=>void change(true)):null;
- const form=el("form","",title,el("p","",name),el("p","muted","Private photo. It appears in Care Team and on calendar shifts with this nurse name."),
+ const form=el("form","",title,el("p","",name),el("p","muted",person?"Private photo. It appears beside this therapist in Papa’s Care Team.":"Private photo. It appears in Care Team and on calendar shifts with this nurse name."),
   label("Choose photo","person",file),error,el("div","actions",cancel,remove,save));
  form.addEventListener("submit",e=>{e.preventDefault();void change(false);});
  dialog.replaceChildren(form);dialog.showModal();
@@ -652,7 +658,7 @@ async function loadDirectory(){
     edit.setAttribute("aria-label","Edit "+person.name);remove.setAttribute("aria-label","Remove "+person.name);
     const pin=kind==="nurse"&&state.staffPinAdmin?button("Set PIN","shield","button",()=>openStaffPin(person)):null;
     const name=el("strong","",person.name);
-    entries.append(el("li","team-listing",kind==="nurse"?portraitControl(person.name,name):name,
+    entries.append(el("li","team-listing",portraitControl(person.name,name,person),
      el("div","record-title-line team-listing-actions",pin,edit,remove)));
    }
    return group;

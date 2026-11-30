@@ -31,6 +31,7 @@ try {
   `);
   await db.exec(await readFile(new URL('schema.sql',repo),'utf8'));
   await db.exec(await readFile(new URL('care-directory.sql',repo),'utf8'));
+  await db.exec(await readFile(new URL('care-therapist-portraits.sql',repo),'utf8'));
   await db.exec(await readFile(new URL('test/directory-smoke.sql',repo),'utf8'));
   console.log('PASS: directory owner, role, and team isolation');
 } finally { await db.close(); }

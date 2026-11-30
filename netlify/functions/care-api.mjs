@@ -4,7 +4,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
   ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
-  ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
+  ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
 const bangkokDay = (instant) => {
@@ -243,6 +243,23 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
           return fail(409,"This listing changed. Refresh before trying again.","directory_conflict");
         if(!result.ok||!Array.isArray(result.data)||result.data.length!==1)return unavailable();
         return respond(adding?201:200,{person:clean(result.data[0])});
+      }
+      if(action==="therapist-photo"||action==="save-therapist-photo"){
+        if(!liveOwner||!lookup.scheduleAdmin)return forbidden();
+        const save=action==="save-therapist-photo", body=save?await readBody(request,27000):null;
+        const id=save?body?.id:url.searchParams.get("id");
+        if(typeof id!=="string"||!UUID.test(id))return bodyInvalid("Choose a therapist profile.");
+        const q=new URLSearchParams({select:save?"id":"therapist_jpeg",id:"eq."+id,archived:"eq.false",role:"in.(pt,ot)"});
+        const path="/rest/v1/care_directory?"+q;
+        const jpeg=body?.jpeg;
+        if(save&&jpeg!==null&&(typeof jpeg!=="string"||jpeg.length<20||jpeg.length>24000||!/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(jpeg)||jpeg.length%4!==0))
+          return bodyInvalid("Choose a small JPEG portrait.");
+        const r=await upstream(path,save?{token,body:{therapist_jpeg:jpeg},verb:"PATCH",prefer:"return=representation"}:{token});
+        if(r.status===401)return unauthenticated();
+        if(r.status===403)return forbidden();
+        if(!r.ok||!Array.isArray(r.data)||r.data.length>1)return unavailable();
+        if(!r.data.length)return fail(404,"This therapist profile is unavailable.","therapist_unavailable");
+        return save?respond(200,{saved:true}):respond(200,{jpeg:r.data[0].therapist_jpeg??null});
       }
       if(action==="calendar-photo"||action==="save-calendar-photo"){
         if(!liveOwner||!lookup.scheduleAdmin)return forbidden();

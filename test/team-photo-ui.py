@@ -18,6 +18,7 @@ with sync_playwright() as p:
  for width in (320,390,820):
   page=b.new_page(viewport={'width':width,'height':860},is_mobile=width<600,has_touch=width<600,timezone_id='America/Los_Angeles')
   photo=None
+  therapist_photos={}
   def response(r):
    global photo
    req=parse_qs(urlparse(r.request.url).query);action=req['action'][0]
@@ -26,10 +27,14 @@ with sync_playwright() as p:
    if action=='save-calendar-photo':
     assert r.request.post_data_json['name']=='Sample Nurse A'
     photo=r.request.post_data_json['jpeg'];r.fulfill(json={'saved':True});return
+   if action=='therapist-photo':
+    r.fulfill(json={'jpeg':therapist_photos.get(req['id'][0])});return
+   if action=='save-therapist-photo':
+    body=r.request.post_data_json;therapist_photos[body['id']]=body['jpeg'];r.fulfill(json={'saved':True});return
    if action=='calendar':
     month=req['date'][0];r.fulfill(json={'month':month,'tomorrow':tomorrow,'events':events if month=='2042-09-01' else [],'tomorrowEvents':events[:1]});return
    data={'login':{'accessToken':'fixture'},'session':{'member':{'id':'fixture-papa','name':'Sample caregiver','role':'papa'},'scheduleAdmin':True},
-    'schedule':{'date':day,'serverNowMs':now,'slots':[]},'history':{'entries':[]},'members':{'members':[]},'directory':{'people':[{'id':'fixture-id','name':'Sample Nurse A','role':'nurse','archived':False,'revision':0}]}}[action]
+    'schedule':{'date':day,'serverNowMs':now,'slots':[]},'history':{'entries':[]},'members':{'members':[]},'directory':{'people':[{'id':'fixture-id','name':'Sample Nurse A','role':'nurse','archived':False,'revision':0}]+[{'id':role+'-id','name':'Sample Therapist','role':role,'archived':False,'revision':0} for role in ('pt','ot')]}}[action]
    r.fulfill(json=data)
   page.route('**/.netlify/functions/care-api?*',response)
   page.goto(f'http://127.0.0.1:{httpd.server_port}/')
@@ -42,6 +47,23 @@ with sync_playwright() as p:
   page.locator('#calendar-portrait').set_input_files({'name':'fixture.png','mimeType':'image/png','buffer':png})
   page.get_by_role('button',name='Save photo').click()
   expect(page.locator('.team-listing img.nurse-portrait')).to_be_visible()
+  for role, heading in (('pt','Physical therapists'),('ot','Occupational therapists')):
+   section=page.locator('section.card').filter(has=page.get_by_role('heading',name=heading,exact=True))
+   edit=section.get_by_role('button',name='Edit therapist photo for Sample Therapist')
+   edit.click()
+   expect(page.get_by_role('heading',name='Therapist photo')).to_be_visible()
+   page.locator('#calendar-portrait').set_input_files({'name':'fixture.png','mimeType':'image/png','buffer':png})
+   page.get_by_role('button',name='Save photo').click()
+   expect(section.locator('img.nurse-portrait')).to_be_visible()
+   assert therapist_photos[role+'-id'].startswith('/9j/')
+  pt=page.locator('section.card').filter(has=page.get_by_role('heading',name='Physical therapists',exact=True))
+  ot=page.locator('section.card').filter(has=page.get_by_role('heading',name='Occupational therapists',exact=True))
+  pt.get_by_role('button',name='Edit therapist photo for Sample Therapist').click()
+  page.get_by_role('button',name='Remove photo').click()
+  expect(pt.locator('.initials')).to_have_text('ST')
+  expect(ot.locator('img.nurse-portrait')).to_be_visible()
+  assert therapist_photos['pt-id'] is None
+
   page.locator('[data-route=calendar]:visible').click()
   expect(page.get_by_role('heading',name='September 2042')).to_be_visible()
   expect(page.locator('.care-plan-card').first).to_contain_text('Sample Nurse A')
@@ -74,4 +96,4 @@ with sync_playwright() as p:
   page.close()
  b.close()
 httpd.shutdown()
-print('PASS: private calendar navigation 320/390/820, Bangkok month boundary, tomorrow, split shift, upcoming therapy, hours unknown and month navigation; fictional values.')
+print('PASS: private nurse, PT and OT upload/removal plus calendar navigation 320/390/820, Bangkok month boundary, tomorrow, split shift, upcoming therapy, hours unknown and month navigation; fictional values.')
