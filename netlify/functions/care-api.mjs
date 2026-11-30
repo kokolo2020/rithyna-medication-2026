@@ -442,7 +442,7 @@ export function createLiveHandler({env=process.env,transport=fetch}={}) {
     if (!UUID.test(id||"") || !/^[^\s@]+@[^\s@]+$/.test(email||"") ||
         new URL(request.url).protocol!=="https:" || url!==new URL(request.url).origin ||
         url==="https://icare-isolated-lab.netlify.app" || !db || !key) return unavailable();
-    return createHandler({transport,liveOwner:{id,email},amendmentsEnabled:true,staffEnabled:env.ICARE_LIVE_STAFF_PIN==="true",env:{SUPABASE_URL:db,SUPABASE_ANON_KEY:key}})(request);
+    return createHandler({transport,liveOwner:{id,email},amendmentsEnabled:true,staffEnabled:env.ICARE_LIVE_STAFF_PIN!=="false"&&url==="https://icare-private-care.netlify.app",env:{SUPABASE_URL:db,SUPABASE_ANON_KEY:key}})(request);
   };
 }
 
