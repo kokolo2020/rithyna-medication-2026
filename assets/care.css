@@ -294,3 +294,16 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .nurse-qr-wrap{margin:8px 0;display:grid;justify-items:center;gap:6px;text-align:center}
 .nurse-link-qr{display:block;width:min(100%,208px);height:auto;background:#fff;image-rendering:pixelated}
 .nurse-qr-wrap figcaption{font-size:.85rem}
+
+.video-panel{margin:0 0 14px;padding:10px}
+#video-inner{display:grid;gap:9px;padding:8px}
+#video-inner p{margin:0;font-size:.87rem}
+#video-status{font-weight:750}
+#video-controls{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+#video-controls .field{display:grid;gap:4px}
+#video-play{justify-self:start}
+#video-stage{position:relative;aspect-ratio:4/3;max-height:365px;background:#152239;border-radius:16px;overflow:hidden;min-height:180px}
+#video-remote,#video-local{display:block;width:100%;height:100%;object-fit:contain}
+#video-local{position:absolute;width:25%;height:25%;right:10px;bottom:10px;border-radius:8px;background:#000}
+#video-controls .video-end{color:#862e39}
+@media(max-width:500px){#video-controls .field{width:100%}}

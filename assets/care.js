@@ -89,6 +89,7 @@ async function api(action,{method="GET",data,token=state.token,date,name,id}={})
  return json;
 }
 function signout(message="") {
+ state.videoEnabled=false;state.videoRemote=false;videoPilot?.reset();
  if(loginParent&&!loginForm.parentNode)loginParent.append(loginForm);
  clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
  state.version++;state.read++;state.messagesEnabled=false;pendingMessageAcks.clear();lastPreviewKey=null;messageRead++;messagesPanel=null;const preview=$("message-peek");if(preview){preview.hidden=true;preview.replaceChildren();}state.token=null;state.member=null;state.staffPinAdmin=false;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.calendarDay="";state.calendarLoading=false;state.teamRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
@@ -131,7 +132,7 @@ function shell(){
   const b=button("", "logout","icon-button",()=>signout());
   b.title="Sign out";b.setAttribute("aria-label","Sign out");
   header.append(el("div","session-name",el("strong","",state.member.name),el("small","",state.member.role==="papa"?"Parent":"Nurse")),
-   state.messagesEnabled?button("Messages","note","button message-nav",()=>route("messages")):null,b);
+   ...(state.messagesEnabled?[button("Messages","note","button message-nav",()=>route("messages"))]:[]),b);
  }
  const toggle=$("toggle-nav");
  toggle.setAttribute("aria-expanded",String(!state.collapsed));toggle.setAttribute("aria-label",state.collapsed?"Show menu":"Hide menu");toggle.title=state.collapsed?"Show menu":"Hide menu";
@@ -1405,6 +1406,264 @@ async function therapistEntry(code){
  }
 }
 
+/* Opt-in isolated pilot. No media access until both invitation and a local Join tap. */
+const videoPilot=(()=>{
+ const panel=$("video-panel");
+ if(!panel)return null;
+ const controls=$("video-controls"),status=$("video-status"),toggle=$("video-toggle"),inner=$("video-inner");
+ const stage=$("video-stage"),play=$("video-play");
+ let local=null,remote=null;
+ let expanded=false, call=null, nurses=[], pc=null, stream=null, scope=0, timer=null, callChange=0, mediaDeadline=null;
+ let busy=false,polling=false,negotiating=false, phase="idle", display="", key="", mediaStatus="", retrySince=0, ignoreId="",permissionDenied=false;
+ const eligible=()=>state.videoEnabled&&state.member&&typeof RTCPeerConnection==="function"&&navigator.mediaDevices?.getUserMedia;
+ function update(text,problem=false){status.textContent=text;status.classList.toggle("error",problem);}
+ function setExpanded(value){
+  expanded=value;inner.hidden=!value;toggle.setAttribute("aria-expanded",String(value));draw();
+ }
+ function stopMedia(){
+  scope++;negotiating=false;phase="idle";clearTimeout(mediaDeadline);mediaDeadline=null;
+  const old=pc;pc=null;
+  if(old){old.ontrack=null;old.onconnectionstatechange=null;old.close();}
+  if(stream){stream.getTracks().forEach(track=>track.stop());stream=null;}
+  if(local)local.srcObject=null;
+  if(remote)remote.srcObject=null;
+  local=remote=null;stage.replaceChildren();stage.hidden=true;play.hidden=true;mediaStatus="";
+ }
+ function leave(){
+  const old=call, token=state.token;
+  if(old&&(old.status==="accepted"||old.outgoing)&&token){
+   // Attempt to tell the other screen, but never delay local track shutdown.
+   void fetch("/.netlify/functions/care-api?action=video-command",{
+    method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+    body:JSON.stringify({action:"end",id:old.id}),cache:"no-store",credentials:"same-origin",keepalive:true
+   }).catch(()=>{});
+  }
+  if(old)ignoreId=old.id;
+  call=null;key="";stopMedia();draw();
+ }
+ function reset(){
+  clearTimeout(timer);timer=null;
+  leave();nurses=[];ignoreId="";permissionDenied=false;polling=false;busy=false;display="";retrySince=0;expanded=false;panel.hidden=true;draw();
+ }
+ function usableSdp(s){return typeof s==="string"&&s.startsWith("v=0\r\n");}
+ function waitForIce(connection){
+  if(connection.iceGatheringState==="complete")return Promise.resolve();
+  return new Promise(resolve=>{
+   let timeout;
+   const done=()=>{clearTimeout(timeout);connection.removeEventListener("icegatheringstatechange",listener);resolve();};
+   const listener=()=>{if(connection.iceGatheringState==="complete")done();};
+   connection.addEventListener("icegatheringstatechange",listener);
+   timeout=setTimeout(done,state.videoRemote?8500:4500);
+  });
+ }
+ function sync(result,baseScope){
+  if(baseScope!==scope)return;
+  if(Array.isArray(result.nurses)&&!result.call)nurses=result.nurses;
+  if(result.call?.id===ignoreId)return;
+  if(result.call&&["ringing","accepted"].includes(result.call.status)){
+   if(call?.id!==result.call.id){if(call)stopMedia();display="";}
+   call=result.call;
+   if(!call.outgoing)setExpanded(true);
+  }else{
+   if(call){stopMedia();display="The call ended or expired.";}
+   call=null;
+  }
+  draw();
+  if(call?.status==="accepted"&&pc)void advance();
+ }
+ async function command(op,args={}){
+  const s=scope,v=state.version;
+  const out=await api("video-command",{method:"POST",data:{action:op,...args}});
+  if(v!==state.version||s!==scope)return null;
+  return out;
+ }
+ async function action(op,extras){
+  if(busy||permissionDenied||!eligible()||document.visibilityState!=="visible")return;
+  const activeCall=call, s=scope, v=state.version;
+  callChange++;busy=true;display="";draw();
+  try{
+   const data=await command(op,{...(op==="start"?{}:{id:activeCall?.id}),...extras});
+   if(!data)return;
+   if(op==="start")retrySince=0;
+   sync(data,s);
+  }catch(e){
+   if(s!==scope||v!==state.version)return;
+   if(e.status===401||e.status===403){permissionDenied=true;leave();display="Video access ended. Sign in again.";}
+   else display=e.status===409?"The call is unavailable or the other person is busy.":"Couldn’t reach video calling. Try again.";
+   draw();
+  }finally{if(v===state.version){busy=false;draw();}}
+  goSoon(50);
+ }
+ function goSoon(ms){
+  clearTimeout(timer);
+  if(eligible()&&!permissionDenied&&document.visibilityState==="visible")timer=setTimeout(()=>void poll(),ms);
+ }
+ async function poll(){
+  if(polling||!eligible()||document.visibilityState!=="visible"){goSoon(1000);return;}
+  if(busy||negotiating){goSoon(1100);return;}
+  const token=state.token,v=state.version,s=scope,change=callChange;
+  polling=true;
+  try{
+   const result=await api("video-state",{token});
+   if(v!==state.version||s!==scope||change!==callChange)return;
+   retrySince=0;
+   sync(result,s);
+  }catch(e){
+   if(v!==state.version||s!==scope||change!==callChange)return;
+   if(call&&(!retrySince||Date.now()-retrySince>12000)){
+    if(!retrySince)retrySince=Date.now();
+    else {leave();display="The call disconnected. Try again.";draw();}
+   }
+   if(e.status===401||e.status===403){permissionDenied=true;leave();display="Video access ended. Sign in again.";draw();}
+  }finally{
+   if(v===state.version){polling=false;goSoon(call?1200:4500);}
+  }
+ }
+ function draw(){
+  panel.hidden=!eligible();
+  if(panel.hidden)return;
+  if(!expanded){inner.hidden=true;toggle.setAttribute("aria-expanded","false");return;}
+  inner.hidden=false;toggle.setAttribute("aria-expanded","true");
+  const id=call?.id||"",stateKey=JSON.stringify([id,call?.status,call?.outgoing,phase,busy,nurses,permissionDenied]);
+  if(key!==stateKey){
+   key=stateKey;
+   if(!call){
+    const start=button(state.member.role==="papa"?"Call nurse":"Call Papa","video-camera","button primary",
+     ()=>void action("start",state.member.role==="papa"?{recipient:select.value}:{}));
+    start.disabled=busy||permissionDenied;
+    let select=null;
+    if(state.member.role==="papa"){
+     const previous=controls.querySelector("select")?.value;
+     select=el("select","");select.id="video-recipient";
+     const initial=el("option","",nurses.length?"Select a nurse":"No active nurse is available");initial.value="";
+     select.append(initial);
+     for(const row of nurses){const opt=el("option","",row.name);opt.value=row.id;select.append(opt);}
+     if(previous)select.value=previous;
+     start.disabled=busy||permissionDenied||!select.value;
+     select.addEventListener("change",()=>{start.disabled=busy||permissionDenied||!select.value;});
+    }
+    controls.replaceChildren(...(select?[label("Nurse","person",select)]:[]),start);
+   }else if(call.status==="ringing"){
+    controls.replaceChildren(...(call.outgoing?
+      [button("Cancel call",null,"button",()=>void action("end"))]:
+      [button("Accept",null,"button primary",()=>void action("accept")),
+       button("Decline",null,"button",()=>void action("decline"))]));
+   }else{
+    const join=phase==="idle"?button("Join with camera & mic","video-camera","button primary",()=>void joinMedia()):null;
+    controls.replaceChildren(...(join?[join]:[]),button("End call",null,"button video-end",()=>{
+     leave();display="You ended the call on this device.";draw();goSoon(600);
+    }));
+   }
+  }
+  const msg=display||(call?.status==="ringing"?(call.outgoing?"Calling "+call.name+"…":call.name+" is calling."):
+   call?.status==="accepted"?(mediaStatus||call.name+" accepted. Join when you’re ready."):(state.videoRemote?"Video pilot · Both people must keep iCare open.":"Video pilot · Same network only."));
+  update(msg,Boolean(display&&display.startsWith("Couldn’t")));
+ }
+ async function joinMedia(){
+  if(!call||call.status!=="accepted"||phase!=="idle"||document.visibilityState!=="visible")return;
+  const s=scope,v=state.version;
+  phase="permission";display="";mediaStatus="Waiting for camera and microphone permission…";draw();
+  try{
+   let iceServers=[];
+   const isRemote=state.videoRemote;
+   if(isRemote){
+    mediaStatus="Getting a private video connection…";draw();
+    try{
+     const config=await api("video-relay",{method:"POST",data:{id:call.id}});
+     if(!Array.isArray(config.iceServers)||!config.iceServers.length)throw new ApiError(502);
+     iceServers=config.iceServers;
+    }catch(e){
+     if(s!==scope||v!==state.version)return;
+     stopMedia();display=e.status===429?"Wait a moment before trying again.":"Couldn’t reach the video relay. Try again or call directly.";draw();return;
+    }
+    if(s!==scope||v!==state.version||document.visibilityState!=="visible"||call?.status!=="accepted")return;
+    mediaStatus="Waiting for camera and microphone permission…";draw();
+   }
+   const obtained=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:{ideal:"user"}},audio:true});
+   if(s!==scope||v!==state.version||document.visibilityState!=="visible"||call?.status!=="accepted"){
+    obtained.getTracks().forEach(track=>track.stop());return;
+   }
+   stream=obtained;phase="ready";mediaStatus="Waiting for "+call.name+" to join…";
+   pc=new RTCPeerConnection({iceServers,iceTransportPolicy:isRemote?"relay":"all",bundlePolicy:"max-bundle"});
+   const connection=pc;
+   local=el("video","");remote=el("video","");
+   local.id="video-local";remote.id="video-remote";
+   local.autoplay=remote.autoplay=true;local.playsInline=remote.playsInline=true;local.muted=true;
+   local.setAttribute("aria-label","Your video");remote.setAttribute("aria-label","Other caller’s video");
+   stage.replaceChildren(remote,local);
+   local.srcObject=stream;stage.hidden=false;
+   stream.getTracks().forEach(track=>connection.addTrack(track,stream));
+   connection.ontrack=event=>{
+    if(connection!==pc)return;
+    remote.srcObject=event.streams[0]||new MediaStream([event.track]);
+    play.hidden=false;
+    void remote.play().catch(()=>{});
+   };
+   const couldNotConnect=()=>{
+    if(connection!==pc)return;
+    leave();display=isRemote?"Couldn’t connect. Check internet access or use a regular call.":"Couldn’t connect. Both devices need the same network for this pilot.";draw();
+   };
+   mediaDeadline=setTimeout(couldNotConnect,28000);
+   connection.onconnectionstatechange=()=>{
+    if(connection!==pc)return;
+    if(connection.connectionState==="connected"){
+     clearTimeout(mediaDeadline);mediaDeadline=null;
+     mediaStatus="Connected to "+call.name+".";
+    }else if(connection.connectionState==="disconnected"){
+     clearTimeout(mediaDeadline);mediaDeadline=setTimeout(couldNotConnect,8000);
+     mediaStatus="Connection interrupted…";
+    }else if(connection.connectionState==="failed")couldNotConnect();
+    draw();
+   };
+   draw();void advance();
+  }catch{
+   if(s!==scope||v!==state.version)return;
+   stopMedia();display="Camera or microphone unavailable. Check browser permissions, then try joining again.";draw();goSoon(750);
+  }
+ }
+ async function advance(){
+  if(negotiating||!call||!pc||phase==="permission")return;
+  const c=call,connection=pc,s=scope,v=state.version;
+  const current=()=>c.id===call?.id&&connection===pc&&s===scope&&v===state.version&&document.visibilityState==="visible";
+  const run=async(kind)=>{
+   if(kind==="offer")await connection.setLocalDescription(await connection.createOffer());
+   else{
+    await connection.setRemoteDescription({type:"offer",sdp:c.offer});
+    await connection.setLocalDescription(await connection.createAnswer());
+   }
+   await waitForIce(connection);
+   const sdp=connection.localDescription?.sdp;
+   if(!current())return;
+   if(!usableSdp(sdp))throw Error("Missing SDP");
+   const result=await command(kind,{id:c.id,sdp});
+   if(!current()||!result)return;
+   phase=kind==="offer"?"offered":"answered";
+  };
+  if(!(c.outgoing?(phase==="ready"||(phase==="offered"&&usableSdp(c.answer))):(phase==="ready"&&usableSdp(c.offer))))return;
+  negotiating=true;
+  try{
+   if(c.outgoing&&phase==="offered"){
+    await connection.setRemoteDescription({type:"answer",sdp:c.answer});
+    if(current()){phase="answered";void command("clear",{id:c.id}).catch(()=>{});}
+   }else await run(c.outgoing?"offer":"answer");
+  }catch{
+   if(current()){leave();display="Couldn’t establish a video connection. Try again or contact each other directly.";}
+  }finally{
+   if(v===state.version){negotiating=false;draw();goSoon(150);}
+  }
+ }
+ toggle.addEventListener("click",()=>{setExpanded(call?true:!expanded);if(expanded)goSoon(50);});
+ play.addEventListener("click",()=>{if(remote)void remote.play().catch(()=>{});});
+ return {
+  start(){if(!eligible())return;panel.hidden=false;draw();goSoon(50);},
+  reset,
+  onVisibility(){
+   if(document.visibilityState==="visible")goSoon(50);
+   else if(call){leave();display="Call ended when iCare left the screen.";draw();}
+  }
+ };
+})();
+
 const loginForm=$("login-form"),loginParent=loginForm.parentNode;
 const currentTherapistKey=typeof location==="undefined"?undefined:therapistKey(location.hash);
 const readStaffLink=hash=>/^#nurse-list=([0-9a-f-]{36})$/i.exec(hash)?.[1];
@@ -1470,11 +1729,11 @@ loginForm.addEventListener("submit",async e=>{
   const session=await api("session",{token:auth.accessToken});
   if(v!==state.version)return;
   if(!session.member?.id||!session.member?.name||!["papa","nurse"].includes(session.member.role))throw new ApiError(403);
-  state.token=auth.accessToken;state.member=session.member;state.staffPinAdmin=session.staffPinAdmin===true&&session.member.role==="papa";state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.amendmentsEnabled=session.amendmentsEnabled===true&&session.member.role==="papa";state.messagesEnabled=session.messagesEnabled===true;state.route="today";
+  state.token=auth.accessToken;state.member=session.member;state.staffPinAdmin=session.staffPinAdmin===true&&session.member.role==="papa";state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.amendmentsEnabled=session.amendmentsEnabled===true&&session.member.role==="papa";state.messagesEnabled=session.messagesEnabled===true;state.videoEnabled=session.videoEnabled===true;state.videoRemote=session.videoRemote===true;state.route="today";
   // Removing the successful form lets the browser offer to save the PIN.
   // The app itself never stores it. The same cleared form returns at sign-out.
   loginForm.remove?.();name.value="";say(session.member.role==="nurse"&&auth.arrivalUpdated===false?
-   "You’re signed in. The sign-in message couldn’t be confirmed; let Papa know directly.":"");shell();void loadCare();if(state.messagesEnabled)void loadMessages();
+   "You’re signed in. The sign-in message couldn’t be confirmed; let Papa know directly.":"");shell();void loadCare();if(state.messagesEnabled)void loadMessages();videoPilot?.start();
  }catch(ex){
   if(v!==state.version)return;
   err.textContent=ex.code==="pick_nurse"?"Select your nurse name.":ex.code==="invalid_nurse_pin"?"Enter the nurse’s six-digit PIN, not Papa’s PIN.":ex.code==="staff_not_enabled"?"Therapist sign-in is not enabled yet.":ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
@@ -1493,6 +1752,7 @@ setInterval(()=>{
  if(state.member&&state.load==="ready"&&state.day!==now().day&&!$("record-dialog").open)void loadCare();
 },15000);
 document.addEventListener("visibilitychange",()=>{
+ videoPilot?.onVisibility();
  if(state.member&&document.visibilityState==="visible"){
   if(state.route==="calendar"&&!state.calendarLoading&&!$("record-dialog").open&&state.calendarDay!==now().day)void loadCalendar();
   void loadCare();
