@@ -3,6 +3,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
+  ["video-state","GET"], ["video-command","POST"],
   ["message-box","GET"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
@@ -97,7 +98,7 @@ async function readBody(request, maxBody=MAX_BODY) {
   } catch { return null; }
 }
 
-export function createHandler({env = process.env, transport = fetch, demoNames = false, liveOwner = null, amendmentsEnabled = false, clock = Date.now, staffEnabled=false} = {}) {
+export function createHandler({env = process.env, transport = fetch, demoNames = false, liveOwner = null, amendmentsEnabled = false, clock = Date.now, staffEnabled=false, videoEnabled=false} = {}) {
   return async function careApi(request) {
     const url = new URL(request.url);
     const action = url.searchParams.get("action") || "";
@@ -209,7 +210,31 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       if (action === "session") return respond(200, {member:actor,...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),
         ...(amendmentsEnabled&&lookup.scheduleAdmin?{amendmentsEnabled:true}:{}),
         ...(staffEnabled&&lookup.scheduleAdmin?{staffPinAdmin:true}:{}),
-        ...(staffEnabled&&liveOwner&&(lookup.scheduleAdmin||actor.role==="nurse")?{messagesEnabled:true}:{})});
+        ...(staffEnabled&&liveOwner&&(lookup.scheduleAdmin||actor.role==="nurse")?{messagesEnabled:true}:{}) ,
+        ...(videoEnabled&&staffEnabled&&liveOwner&&(lookup.scheduleAdmin||actor.role==="nurse")?{videoEnabled:true}:{})});
+      if(action==="video-state"||action==="video-command"){
+        if(!videoEnabled||!staffEnabled||!liveOwner||(!lookup.scheduleAdmin&&actor.role!=="nurse"))return forbidden();
+        const input=action==="video-state"?{action:"state"}:await readBody(request,36000);
+        const op=input?.action;
+        if(!input||!(action==="video-state"?op==="state":["start","accept","decline","end","offer","answer","clear"].includes(op)))
+          return bodyInvalid("That call action is not valid.");
+        const id=input.id??null,recipient=input.recipient??null,sdp=input.sdp??null;
+        const isUuid=v=>typeof v==="string"&&UUID.test(v);
+        const signals=op==="offer"||op==="answer";
+        if((op==="state"||op==="start"?id!==null:!isUuid(id))||
+           (op==="start"&&lookup.scheduleAdmin?!isUuid(recipient):recipient!==null)||
+           (signals?(typeof sdp!=="string"||!sdp.startsWith("v=0\r\n")||Buffer.byteLength(sdp)>28000):sdp!==null))
+          return bodyInvalid("That call command was not accepted.");
+        const result=await upstream("/rest/v1/rpc/care_video_pilot_rpc",{token,body:{
+          p_action:op,p_id:id,p_recipient:recipient,p_sdp:sdp
+        }});
+        if(result.status===401)return unauthenticated();
+        if(result.status===403||result.data?.code==="42501")return forbidden();
+        if(!result.ok||!result.data||typeof result.data!=="object")return unavailable();
+        if(result.data.error&&op!=="state")
+          return fail(409,result.data.error==="busy"?"A call is already in progress, or too many attempts were made.":"The call is no longer available.","call_unavailable");
+        return respond(200,{call:result.data.call||null,nurses:lookup.scheduleAdmin&&Array.isArray(result.data.nurses)?result.data.nurses:[]});
+      }
       if(["message-box","send-message","respond-message","dismiss-message","therapist-link"].includes(action)){
         if(!staffEnabled||!liveOwner||(!lookup.scheduleAdmin&&actor.role!=="nurse"))return forbidden();
         let endpoint,body;
@@ -546,7 +571,7 @@ export function createLiveHandler({env=process.env,transport=fetch}={}) {
     if (!UUID.test(id||"") || !/^[^\s@]+@[^\s@]+$/.test(email||"") ||
         new URL(request.url).protocol!=="https:" || url!==new URL(request.url).origin ||
         url==="https://icare-isolated-lab.netlify.app" || !db || !key) return unavailable();
-    return createHandler({transport,liveOwner:{id,email},amendmentsEnabled:true,staffEnabled:env.ICARE_LIVE_STAFF_PIN!=="false",env:{SUPABASE_URL:db,SUPABASE_ANON_KEY:key}})(request);
+    return createHandler({transport,liveOwner:{id,email},amendmentsEnabled:true,staffEnabled:env.ICARE_LIVE_STAFF_PIN!=="false",videoEnabled:env.ICARE_ENABLE_VIDEO_PILOT==="true"&&env.ICARE_VIDEO_PILOT_ORIGIN===url,env:{SUPABASE_URL:db,SUPABASE_ANON_KEY:key}})(request);
   };
 }
 
