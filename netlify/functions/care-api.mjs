@@ -4,7 +4,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
   ["login", "POST"], ["session", "GET"], ["schedule", "GET"],
-  ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["add-note","POST"]
+  ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
 const bangkokDay = (instant) => {
@@ -252,17 +252,32 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         if(r.data?.code==="22023")return bodyInvalid("Check the amendment.");
         return r.ok&&r.data===revision+1?respond(200,{revision:r.data}):unavailable();
       }
-      if (action === "notes" || action === "add-note") {
+      if (action === "notes" || action === "add-note" || action === "note-photos") {
         if (!(liveOwner && actor.id===liveOwner.id) && !(amendmentsEnabled && lookup.scheduleAdmin)) return forbidden();
-        const publicNote = row => ({id:row.id,text:row.body,createdAt:row.created_at,occurredAt:row.occurred_at ?? null,...amendmentFields(row)});
+        const publicNote = row => ({id:row.id,text:row.body,createdAt:row.created_at,occurredAt:row.occurred_at ?? null,...(Number.isInteger(row.photo_count)?{photoCount:row.photo_count}:{}),...amendmentFields(row)});
+        const photoEnabled=!!(liveOwner&&lookup.scheduleAdmin&&amendmentsEnabled);
+        const validJpeg=i=>typeof i==="string"&&i.length>=20&&i.length<=128000&&i.length%4===0&&/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(i);
+        if(action==="note-photos"){
+          if(!photoEnabled)return forbidden();
+          const id=url.searchParams.get("id");
+          if(!UUID.test(id||""))return bodyInvalid("Choose a note.");
+          const active=await upstream("/rest/v1/care_effective_notes?select=id&id=eq."+id+"&voided=eq.false",{token});
+          if(!active.ok||!Array.isArray(active.data))return unavailable();
+          if(!active.data.length)return fail(404,"The note is not available.","not_found");
+          const fetched=await upstream("/rest/v1/care_notes?select=photos&id=eq."+id,{token});
+          const photos=fetched.data?.[0]?.photos;
+          return fetched.ok&&Array.isArray(photos)&&photos.length<=3&&photos.every(validJpeg)?respond(200,{photos}):unavailable();
+        }
         if (action === "notes") {
           const source=amendmentsEnabled?"care_effective_notes":"care_notes";
-          const fields="id,body,created_at,occurred_at"+(amendmentsEnabled?AMENDMENT_COLUMNS:"");
+          const fields="id,body,created_at,occurred_at"+(amendmentsEnabled?AMENDMENT_COLUMNS:"")+(photoEnabled?",photo_count":"");
           const r=await upstream("/rest/v1/"+source+"?select="+fields+"&order=created_at.desc,id.desc&limit=200",{token});
           if (!r.ok || !Array.isArray(r.data)) return unavailable();
           return respond(200,{notes:r.data.map(publicNote)});
         }
-        const {id,text,date,time}=await readBody(request)||{};
+        const {id,text,date,time,photos=[]}=await readBody(request,photoEnabled?400000:MAX_BODY)||{};
+        if(!Array.isArray(photos)||photos.length>3||(!photoEnabled&&photos.length)||!photos.every(validJpeg))
+          return bodyInvalid("Attach up to three small JPEG photos.");
         if (typeof id!=="string" || !UUID.test(id) || typeof text!=="string" || !text.trim() || Array.from(text.trim()).length>1000)
           return bodyInvalid("Enter a note of up to 1,000 characters.");
         let occurredAt=null;
@@ -271,11 +286,12 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
           occurredAt=Date.parse(date+"T"+time+":00+07:00");
           if(!Number.isFinite(occurredAt)||occurredAt>clock())return bodyInvalid("Choose a time that has already passed in Bangkok.");
         }
-        const r=await upstream("/rest/v1/care_notes?select=id,body,created_at,occurred_at",{token,body:{id,body:text.trim(),occurred_at:occurredAt===null?null:new Date(occurredAt).toISOString()},prefer:"return=representation"});
+        const noteFields="id,body,created_at,occurred_at"+(photoEnabled?",photo_count":"");
+        const r=await upstream("/rest/v1/care_notes?select="+noteFields,{token,body:{id,body:text.trim(),occurred_at:occurredAt===null?null:new Date(occurredAt).toISOString(),...(photos.length?{photos}:{})},prefer:"return=representation"});
         if (r.ok && r.data?.[0]?.id===id) return respond(201,{note:publicNote(r.data[0])});
         if (r.data?.code==="23505") {
-          const existing=await upstream("/rest/v1/care_notes?select=id,body,created_at,occurred_at&id=eq."+id,{token});
-          if(existing.ok && existing.data?.[0]?.body===text.trim() && (existing.data[0].occurred_at ? Date.parse(existing.data[0].occurred_at) : null)===occurredAt)return respond(200,{note:publicNote(existing.data[0])});
+          const existing=await upstream("/rest/v1/care_notes?select="+noteFields+(photoEnabled?",photos":"")+"&id=eq."+id,{token});
+          if(existing.ok && existing.data?.[0]?.body===text.trim() && (existing.data[0].occurred_at ? Date.parse(existing.data[0].occurred_at) : null)===occurredAt&&(!photoEnabled||JSON.stringify(existing.data[0].photos||[])===JSON.stringify(photos)))return respond(200,{note:publicNote(existing.data[0])});
           return fail(409,"That note could not be confirmed.","note_conflict");
         }
         if(r.status===401)return unauthenticated();

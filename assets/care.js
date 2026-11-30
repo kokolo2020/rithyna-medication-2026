@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 const state = {
   token:null, member:null, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, calendarDay:"", calendarLoading:false, teamRead:0, route:"today",
-  load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteMedName:"", noteMedAmount:"", noteMedOpen:false, noteWhen:null, noteRetry:null, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
+  load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteMedName:"", noteMedAmount:"", noteMedOpen:false, noteWhen:null, noteRetry:null, notePhotos:[], noteChoosing:false, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
 };
 const tz = "Asia/Bangkok";
 const dateFmt = new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"});
@@ -11,7 +11,7 @@ const timeFmt = new Intl.DateTimeFormat("en-GB",{timeZone:tz,hour:"2-digit",minu
 const niceDay = new Intl.DateTimeFormat("en-GB",{timeZone:"UTC",weekday:"short",day:"numeric",month:"short",year:"numeric"});
 const showDate = x => /^\d{4}-\d{2}-\d{2}$/.test(x||"") ? niceDay.format(new Date(x+"T12:00:00Z")) : "Unknown date";
 let clockAnchor=null;
-function clearNoteDraft(){state.noteDraft="";state.noteMedName="";state.noteMedAmount="";state.noteMedOpen=false;state.noteWhen=null;state.noteRetry=null;}
+function clearNoteDraft(){state.noteDraft="";state.noteMedName="";state.noteMedAmount="";state.noteMedOpen=false;state.noteWhen=null;state.noteRetry=null;state.notePhotos=[];state.noteChoosing=false;}
 
 const now = () => {
  const instant=clockAnchor?new Date(clockAnchor.server+Math.max(0,performance.now()-clockAnchor.received)):new Date();
@@ -46,8 +46,8 @@ function say(message="",problem=false) {
 class ApiError extends Error {
  constructor(status,code=""){super("Request failed");this.status=status;this.code=code;}
 }
-async function api(action,{method="GET",data,token=state.token,date,name}={}) {
- const q = new URLSearchParams({action}); if(date)q.set("date",date); if(name)q.set("name",name);
+async function api(action,{method="GET",data,token=state.token,date,name,id}={}) {
+ const q = new URLSearchParams({action}); if(date)q.set("date",date); if(name)q.set("name",name); if(id)q.set("id",id);
  const headers={"Accept":"application/json"}; if(data)headers["Content-Type"]="application/json";
  if(token)headers.Authorization="Bearer "+token;
  let r;
@@ -195,7 +195,7 @@ function dayProgress(){
    el("div","progress-event-copy",el("div","progress-event-head",el("strong","",title),
      el("span","progress-type",badge),amendmentActions(r,isNote?"note":"dose")),isNote?el("p","entry-note",val(r.text)):medList(r.items),
      e.scheduled?el("p","meta","Recorded time given: "+(hm(r.actualTime)||"Time unavailable")):null,
-     isNote?null:confirmationDetails(r),amendmentAudit(r))));
+     isNote?notePhotoLink(r):confirmationDetails(r),amendmentAudit(r))));
  }
  const noteProblem=state.scheduleAdmin&&state.noteStatus==="error"?el("p","muted","Today’s notes couldn’t load. Tap Refresh to try again."):null;
  const noteLoading=state.scheduleAdmin&&(state.noteStatus==="idle"||state.noteStatus==="loading")?el("p","muted","Loading today’s notes…"):null;
@@ -368,18 +368,18 @@ function renderNotes(root){
    el("p","muted","This is saved with the note. It won’t mark a dose as given or change the schedule."),
    el("div","fields",label("Medication name","pill",medName),label("Amount","pill",medAmount)));
  const save=el("button","button primary",icon("check"),state.noteBusy?"Saving…":state.noteRetry?"Retry same note":"Save note");
- save.type="submit";save.disabled=state.noteBusy;
+ save.type="submit";save.disabled=state.noteBusy||state.noteChoosing;
  const tip=state.noteRetry?"Save wasn’t confirmed. Retry this same note to avoid a duplicate.":"Medication details are optional.";
  form.append(el("h2","","Add a note"),
    el("div","fields",label("Date (Bangkok)","calendar",date),label("Time (Bangkok)","clock",time)),useNow,
-   label("Care note","note",field),medication,el("p","muted",tip),save);
+   label("Care note","note",field),medication,notePhotoPicker(),el("p","muted",tip),save);
  form.addEventListener("submit",async event=>{
-  event.preventDefault();if(state.noteBusy||!state.scheduleAdmin||!field.value.trim())return;
+  event.preventDefault();if(state.noteBusy||state.noteChoosing||!state.scheduleAdmin||!field.value.trim())return;
   const med=medName.value.trim(),amount=medAmount.value.trim();
   if(!state.noteRetry&&Boolean(med)!==Boolean(amount)){say("Enter both medication name and amount, or leave both blank.",true);return;}
   const body=field.value.trim()+(med&&amount?"\n\nMedication details: "+med+" · "+amount:"");
   if(!state.noteRetry&&Array.from(body).length>1000){say("Shorten the note and medication details to 1,000 characters total.",true);return;}
-  const v=state.version, payload=state.noteRetry||{id:crypto.randomUUID(),text:body,date:date.value,time:time.value};
+  const v=state.version, payload=state.noteRetry||{id:crypto.randomUUID(),text:body,date:date.value,time:time.value,...(state.notePhotos.length?{photos:state.notePhotos.slice()}: {})};
   state.noteWhen={date:payload.date,time:payload.time};
   state.noteDraft=field.value;state.noteMedName=medName.value;state.noteMedAmount=medAmount.value;
   state.noteBusy=true;state.noteRead++;render();
@@ -403,7 +403,7 @@ function renderNotes(root){
  else if(!state.notes.some(n=>!n.voided))list.append(empty("No care notes yet","Your notes will appear here.","note"));
  else for(const item of state.notes.filter(n=>!n.voided))list.append(el("article","card entry",tile("note"),el("div","",
    el("div","record-title-line",el("strong","","Care note"),amendmentActions(item,"note")),
-   el("p","meta",(item.occurredAt?"Happened ":"Saved ")+noteStamp(item.occurredAt||item.createdAt)),el("p","entry-note",item.text),
+   el("p","meta",(item.occurredAt?"Happened ":"Saved ")+noteStamp(item.occurredAt||item.createdAt)),el("p","entry-note",item.text),notePhotoLink(item),
    item.occurredAt?el("small","muted","Saved "+noteStamp(item.createdAt)):null,amendmentAudit(item))));
  root.replaceChildren(hero("Care Notes","Daily updates and observations"),form,
    el("div","section-head",el("h2","","Saved notes"),button("Refresh notes","refresh","button",()=>void loadNotes())),list);
@@ -411,6 +411,59 @@ function renderNotes(root){
  syncClock();
 }
 
+function notePhotoPicker(){
+ const wrap=el("div","note-photo-field"), file=input("file","note-photos-input");
+ file.multiple=true;file.accept="image/jpeg,image/png,image/webp";
+ file.disabled=state.noteBusy||state.noteChoosing||Boolean(state.noteRetry)||state.notePhotos.length>=3;
+ const previews=el("div","note-photo-previews");
+ state.notePhotos.forEach((jpeg,i)=>{
+  const im=el("img","");im.alt="Attachment "+(i+1);im.src="data:image/jpeg;base64,"+jpeg;
+  const remove=button("","trash","icon-button",()=>{state.notePhotos.splice(i,1);render();});
+  remove.setAttribute("aria-label","Remove attachment "+(i+1));
+  remove.disabled=state.noteBusy||state.noteChoosing||Boolean(state.noteRetry);
+  previews.append(el("div","note-photo-thumb",im,remove));
+ });
+ const selection=label("Add photos (optional)","person",file);
+ wrap.append(selection,el("p","muted",state.noteChoosing?"Preparing photos…":state.notePhotos.length+" of 3 photos attached"),previews);
+ file.addEventListener("change",async()=>{
+  if(file.disabled||state.noteChoosing)return;
+  const chosen=Array.from(file.files||[]);
+  if(chosen.length+state.notePhotos.length>3){file.value="";say("You can attach up to three photos per note.",true);return;}
+  if(!chosen.length)return;
+  const v=state.version;state.noteChoosing=true;render();
+  try{
+   const prepared=[];
+   for(const photo of chosen)prepared.push(await careJpeg(photo,false));
+   if(v!==state.version)return;
+   state.notePhotos.push(...prepared);say();
+  }catch(e){if(v===state.version)say(e.message||"Could not open the photo.",true);}
+  finally{if(v===state.version){state.noteChoosing=false;if(state.route==="notes")render();}}
+ });
+ return wrap;
+}
+function notePhotoLink(note){
+ if(!Number.isInteger(note.photoCount)||note.photoCount<1||note.voided)return null;
+ return button(note.photoCount===1?"View photo":"View "+note.photoCount+" photos","person","button",()=>void openNotePhotos(note.id));
+}
+async function openNotePhotos(id){
+ const dialog=$("record-dialog"),v=state.version;
+ if(dialog.open||!state.scheduleAdmin)return;
+ const title=el("h2","","Care note photos");title.id="record-title";
+ const gallery=el("div","care-note-gallery",el("p","muted","Loading photos…"));
+ const panel=el("div","note-gallery-panel",title,gallery,button("Close",null,"button",()=>dialog.close()));
+ dialog.replaceChildren(panel);dialog.showModal();
+ try{
+  const photos=dataShape(await api("note-photos",{id}),"photos");
+  if(v!==state.version||!dialog.contains(panel)||!dialog.open)return;
+  gallery.replaceChildren(...photos.slice(0,3).filter(jpeg=>typeof jpeg==="string"&&jpeg.length<=128000&&/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(jpeg)).map((jpeg,i)=>{
+   const im=el("img","");im.alt="Care note photo "+(i+1);im.src="data:image/jpeg;base64,"+jpeg;return im;
+  }));
+  if(!gallery.childElementCount)gallery.append(el("p","muted","No photos attached."));
+ }catch(e){if(v===state.version&&dialog.contains(panel)){
+  if(e.status===401){signout("Your session expired. Sign in again.");return;}
+  gallery.replaceChildren(el("p","muted","The photos couldn’t load."));
+ }}
+}
 function dayOffset(day,amount){
  return new Date(Date.parse(day+"T00:00:00Z")+amount*86400000).toISOString().slice(0,10);
 }
@@ -444,17 +497,26 @@ function planRows(rows,emptyText,{portraits=true}={}){
  }
  return list;
 }
-async function calendarJpeg(file){
+async function careJpeg(file,crop=true){
  if(!file||!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>12000000)
   throw Error("Choose a JPEG, PNG, or WebP image under 12 MB.");
  const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(file);});
  const im=await new Promise((resolve,reject)=>{const pic=new Image();pic.onload=()=>resolve(pic);pic.onerror=reject;pic.src=data;});
  const side=Math.min(im.naturalWidth,im.naturalHeight);
  if(!side)throw Error("Choose a readable image.");
- const out=document.createElement("canvas");out.width=128;out.height=128;
- const ctx=out.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,128,128);
- ctx.drawImage(im,(im.naturalWidth-side)/2,(im.naturalHeight-side)/2,side,side,0,0,128,128);
- return out.toDataURL("image/jpeg",0.84).split(",")[1];
+ const out=document.createElement("canvas");
+ const scale=Math.min(1,720/Math.max(im.naturalWidth,im.naturalHeight));
+ out.width=crop?128:Math.max(1,Math.round(im.naturalWidth*scale));
+ out.height=crop?128:Math.max(1,Math.round(im.naturalHeight*scale));
+ const ctx=out.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,out.width,out.height);
+ if(crop)ctx.drawImage(im,(im.naturalWidth-side)/2,(im.naturalHeight-side)/2,side,side,0,0,128,128);
+ else ctx.drawImage(im,0,0,out.width,out.height);
+ const max=crop?24000:128000;
+ for(const quality of [0.84,0.72,0.60,0.45,0.30]){
+  const jpeg=out.toDataURL("image/jpeg",quality).split(",")[1];
+  if(jpeg&&jpeg.length<=max)return jpeg;
+ }
+ throw Error("That image is too detailed. Try a smaller photo.");
 }
 function openCalendarPhoto(name,hasPhoto){
  const dialog=$("record-dialog"),v=state.version;
@@ -470,7 +532,7 @@ function openCalendarPhoto(name,hasPhoto){
   busy=true;save.disabled=true;error.hidden=true;
   try{
    let jpeg=null;
-   if(!remove)try{jpeg=await calendarJpeg(file.files[0]);}
+   if(!remove)try{jpeg=await careJpeg(file.files[0]);}
    catch(e){throw new ApiError(400,e.message||"Choose a readable image.");}
    if(v!==state.version||!dialog.open)return;
    const out=await api("save-calendar-photo",{method:"POST",data:{name,jpeg}});
