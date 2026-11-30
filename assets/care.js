@@ -106,13 +106,27 @@ async function loadCare({silent=false}={}){
   state.load="error";render();return false;
  }
 }
+// Display only: split explicit tablet expressions without changing either number.
+ // Keep any other saved amount verbatim, including liquids and qualified instructions.
+function tabletDisplay(amount){
+ const prefix="^([0-9]+(?:\\.[0-9]+)?)\\s*(mg|mcg|µg)\\s*";
+ const count="([0-9]+(?:\\.[0-9]+)?)";
+ const first=new RegExp(prefix+"tablets?\\s*[×x]\\s*"+count+"$","iu").exec(amount);
+ const second=new RegExp(prefix+"[×x]\\s*"+count+"\\s*tablets?$","iu").exec(amount);
+ const split=first||second;
+ if(!split)return {quantity:amount};
+ return {strength:split[1]+" "+split[2],quantity:split[3]+(Number(split[3])===1?" tablet":" tablets")};
+}
 function medList(items){
  if(!Array.isArray(items)||!items.length)return el("p","muted","No medications listed.");
  const list=el("ol","meds");
- for(const m of items)list.append(el("li","",el("div","med-row",
-   el("strong","med-name",val(m?.name,"Unnamed item")),
-   el("span","med-amount",val(m?.amount,"Amount not available"))
- )));
+ for(const m of items){
+   const {strength,quantity}=tabletDisplay(val(m?.amount,"Amount not available"));
+   list.append(el("li","",el("div","med-row",
+    el("strong","med-name",val(m?.name,"Unnamed item"),strength?el("span","med-strength"," "+strength):null),
+    el("span","med-amount",quantity)
+   )));
+ }
  return list;
 }
 function empty(title,detail,ic="pill"){return el("div","card empty",tile(ic,"coral"),el("div","",el("strong","",title),el("p","muted",detail)));}
@@ -158,7 +172,7 @@ function render(){
   today?el("small","","Confirm only after all items shown were given. Not recorded does not mean not given."):null);
  const actions=el("div","hero-inline",refreshButton());
  if(today&&state.load==="ready"&&state.scheduleAdmin)actions.prepend(button("Add medication time","plus","button primary",()=>manageSlot()));
- if(today&&state.load==="ready"&&state.scheduleAdmin&&state.slots.some(s=>recorded(s.id,state.day)))
+ if(today&&state.load==="ready"&&state.scheduleAdmin&&state.slots.length>0)
   actions.append(button("Manage schedule","calendar","button",showScheduleSettings));
  if(!today&&state.load==="ready")actions.prepend(button("Log past dose","plus","button primary",()=>openRecord()));
  const section=el("div","section-head",caption,actions);
@@ -175,10 +189,13 @@ function render(){
   for(const s of pending.sort((a,b)=>hm(a.time).localeCompare(hm(b.time)))){
    const day=state.day,key=requestKey(s.id,day);
    const unknown=state.uncertain.has(key),saving=state.confirming.has(key);
-   const details=el("div","",el("time","",hm(s.time)||"Time unavailable"),el("h3","",val(s.label,"Scheduled dose")),medList(s.items));
-   if(unknown)details.append(el("p","meta","Save status is uncertain. Check with your team before logging again."));
+   const heading=el("div","dose-heading",tile("pill","coral"),
+    el("div","dose-title",el("time","",hm(s.time)||"Time unavailable"),el("h3","",val(s.label,"Scheduled dose"))),
+    status(false,unknown?"Check status":saving?"Saving…":""));
+   const body=el("div","dose-list",medList(s.items));
+   if(unknown)body.append(el("p","meta","Save status is uncertain. Check with your team before logging again."));
    const hasItems=Array.isArray(s.items)&&s.items.length>0;
-   const a=el("div","actions",status(false,unknown?"Check status":saving?"Saving…":""));
+   const a=el("div","actions");
    if(!unknown&&!saving&&hasItems){
     if(hm(s.time)){
      const confirm=button("Confirm given now","check","button primary",()=>void confirmNow(s,day));
@@ -186,8 +203,7 @@ function render(){
     }
     a.append(button("Log details","clock","button",()=>{if(state.day===day)openRecord(s);}));
    }
-   if(state.scheduleAdmin) a.append(button("Edit","note","button",()=>manageSlot(s)),button("Remove","", "button",()=>manageSlot(s,true)));
-   collection.append(el("article","card dose",tile("pill","coral"),details,a));
+   collection.append(el("article","card dose",heading,body,a.childElementCount?a:null));
   }
   root.append(collection);
  } else {
