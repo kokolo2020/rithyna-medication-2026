@@ -38,6 +38,7 @@ do $$ declare c uuid; d jsonb; begin
  if c is null or d->>'status'<>'ringing' then raise exception 'No invitation';end if;
  perform set_config('fixture.call',c::text,true);
  if public.care_video_pilot_rpc('offer',c,null,E'v=0\r\na=example')->>'error'<>'unavailable' then raise exception 'Pre-accept media';end if;
+ if public.care_video_pilot_rpc('relay',c,null,null)->>'error' is distinct from 'unavailable' then raise exception 'Relay before accept';end if;
  if public.care_video_pilot_rpc('start',null,'00000000-0000-0000-0000-000000000004',null)->>'error'<>'busy' then raise exception 'Two concurrent calls';end if;
 end $$;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000004","session_id":"00000000-0000-0000-0000-000000000015","app_metadata":{"icare_live_staff":true,"icare_staff_owner":"00000000-0000-0000-0000-000000000001"}}',true);
@@ -50,16 +51,20 @@ select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000
 do $$ declare c uuid:=current_setting('fixture.call')::uuid; begin
  if public.care_video_pilot_rpc('state',null,null,null)->'call'->>'id' is distinct from c::text then raise exception 'No callee invite';end if;
  if public.care_video_pilot_rpc('accept',c,null,null)->'call'->>'status'<>'accepted' then raise exception 'Cannot accept';end if;
+ if public.care_video_pilot_rpc('relay',c,null,null)->>'authorized' is distinct from 'true' then raise exception 'Authorized nurse relay missing';end if;
+ if public.care_video_pilot_rpc('relay',c,null,null)->>'error' is distinct from 'busy' then raise exception 'Relay reissue throttle missing';end if;
  if public.care_video_pilot_rpc('answer',c,null,E'v=0\r\na=example')->>'error'<>'unavailable' then raise exception 'Premature answer';end if;
 end $$;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000001","session_id":"00000000-0000-0000-0000-000000000012","app_metadata":{"icare_schedule_admin":true}}',true);
 do $$ declare c uuid:=current_setting('fixture.call')::uuid; begin
  if public.care_video_pilot_rpc('offer',c,null,E'v=0\r\na=private-fixture-sdp')->'call'->>'status'<>'accepted' then raise exception 'Caller offer failed';end if;
+ if public.care_video_pilot_rpc('relay',c,null,null)->>'authorized' is distinct from 'true' then raise exception 'Separate authorized Papa relay missing';end if;
 end $$;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000003","session_id":"00000000-0000-0000-0000-000000000019","app_metadata":{"icare_live_staff":true,"icare_staff_owner":"00000000-0000-0000-0000-000000000001"}}',true);
 do $$ declare c uuid:=current_setting('fixture.call')::uuid; begin
  if public.care_video_pilot_rpc('state',null,null,null)->>'call' is not null then raise exception 'Separate session saw SDP';end if;
  if public.care_video_pilot_rpc('end',c,null,null)->>'error'<>'unavailable' then raise exception 'Separate session ended call';end if;
+ if public.care_video_pilot_rpc('relay',c,null,null)->>'error' is distinct from 'unavailable' then raise exception 'Separate session got relay';end if;
 end $$;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000002","session_id":"00000000-0000-0000-0000-000000000013","app_metadata":{"icare_schedule_admin":true}}',true);
 do $$ declare c uuid:=current_setting('fixture.call')::uuid; begin

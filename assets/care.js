@@ -89,7 +89,7 @@ async function api(action,{method="GET",data,token=state.token,date,name,id}={})
  return json;
 }
 function signout(message="") {
- state.videoEnabled=false;videoPilot?.reset();
+ state.videoEnabled=false;state.videoRemote=false;videoPilot?.reset();
  if(loginParent&&!loginForm.parentNode)loginParent.append(loginForm);
  clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
  state.version++;state.read++;state.messagesEnabled=false;pendingMessageAcks.clear();lastPreviewKey=null;messageRead++;messagesPanel=null;const preview=$("message-peek");if(preview){preview.hidden=true;preview.replaceChildren();}state.token=null;state.member=null;state.staffPinAdmin=false;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.calendarDay="";state.calendarLoading=false;state.teamRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
@@ -1453,7 +1453,7 @@ const videoPilot=(()=>{
    const done=()=>{clearTimeout(timeout);connection.removeEventListener("icegatheringstatechange",listener);resolve();};
    const listener=()=>{if(connection.iceGatheringState==="complete")done();};
    connection.addEventListener("icegatheringstatechange",listener);
-   timeout=setTimeout(done,4500);
+   timeout=setTimeout(done,state.videoRemote?8500:4500);
   });
  }
  function sync(result,baseScope){
@@ -1556,7 +1556,7 @@ const videoPilot=(()=>{
    }
   }
   const msg=display||(call?.status==="ringing"?(call.outgoing?"Calling "+call.name+"…":call.name+" is calling."):
-   call?.status==="accepted"?(mediaStatus||call.name+" accepted. Join when you’re ready."):"Video pilot · Same network only.");
+   call?.status==="accepted"?(mediaStatus||call.name+" accepted. Join when you’re ready."):(state.videoRemote?"Video pilot · Both people must keep iCare open.":"Video pilot · Same network only."));
   update(msg,Boolean(display&&display.startsWith("Couldn’t")));
  }
  async function joinMedia(){
@@ -1564,12 +1564,27 @@ const videoPilot=(()=>{
   const s=scope,v=state.version;
   phase="permission";display="";mediaStatus="Waiting for camera and microphone permission…";draw();
   try{
+   let iceServers=[];
+   const isRemote=state.videoRemote;
+   if(isRemote){
+    mediaStatus="Getting a private video connection…";draw();
+    try{
+     const config=await api("video-relay",{method:"POST",data:{id:call.id}});
+     if(!Array.isArray(config.iceServers)||!config.iceServers.length)throw new ApiError(502);
+     iceServers=config.iceServers;
+    }catch(e){
+     if(s!==scope||v!==state.version)return;
+     stopMedia();display=e.status===429?"Wait a moment before trying again.":"Couldn’t reach the video relay. Try again or call directly.";draw();return;
+    }
+    if(s!==scope||v!==state.version||document.visibilityState!=="visible"||call?.status!=="accepted")return;
+    mediaStatus="Waiting for camera and microphone permission…";draw();
+   }
    const obtained=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:{ideal:"user"}},audio:true});
    if(s!==scope||v!==state.version||document.visibilityState!=="visible"||call?.status!=="accepted"){
     obtained.getTracks().forEach(track=>track.stop());return;
    }
    stream=obtained;phase="ready";mediaStatus="Waiting for "+call.name+" to join…";
-   pc=new RTCPeerConnection({iceServers:[],bundlePolicy:"max-bundle"});
+   pc=new RTCPeerConnection({iceServers,iceTransportPolicy:isRemote?"relay":"all",bundlePolicy:"max-bundle"});
    const connection=pc;
    local=el("video","");remote=el("video","");
    local.id="video-local";remote.id="video-remote";
@@ -1586,7 +1601,7 @@ const videoPilot=(()=>{
    };
    const couldNotConnect=()=>{
     if(connection!==pc)return;
-    leave();display="Couldn’t connect. Both devices need the same network for this pilot.";draw();
+    leave();display=isRemote?"Couldn’t connect. Check internet access or use a regular call.":"Couldn’t connect. Both devices need the same network for this pilot.";draw();
    };
    mediaDeadline=setTimeout(couldNotConnect,28000);
    connection.onconnectionstatechange=()=>{
@@ -1714,7 +1729,7 @@ loginForm.addEventListener("submit",async e=>{
   const session=await api("session",{token:auth.accessToken});
   if(v!==state.version)return;
   if(!session.member?.id||!session.member?.name||!["papa","nurse"].includes(session.member.role))throw new ApiError(403);
-  state.token=auth.accessToken;state.member=session.member;state.staffPinAdmin=session.staffPinAdmin===true&&session.member.role==="papa";state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.amendmentsEnabled=session.amendmentsEnabled===true&&session.member.role==="papa";state.messagesEnabled=session.messagesEnabled===true;state.videoEnabled=session.videoEnabled===true;state.route="today";
+  state.token=auth.accessToken;state.member=session.member;state.staffPinAdmin=session.staffPinAdmin===true&&session.member.role==="papa";state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.amendmentsEnabled=session.amendmentsEnabled===true&&session.member.role==="papa";state.messagesEnabled=session.messagesEnabled===true;state.videoEnabled=session.videoEnabled===true;state.videoRemote=session.videoRemote===true;state.route="today";
   // Removing the successful form lets the browser offer to save the PIN.
   // The app itself never stores it. The same cleared form returns at sign-out.
   loginForm.remove?.();name.value="";say(session.member.role==="nurse"&&auth.arrivalUpdated===false?

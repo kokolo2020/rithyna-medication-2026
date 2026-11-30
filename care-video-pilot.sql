@@ -10,6 +10,10 @@ create table care_video_private.calls (
  caller_id uuid not null check(caller_id in (papa_id,nurse_id)),
  caller_session uuid not null,
  callee_session uuid,
+ caller_relay_at timestamptz,
+ callee_relay_at timestamptz,
+ caller_relay_count smallint not null default 0 check(caller_relay_count between 0 and 3),
+ callee_relay_count smallint not null default 0 check(callee_relay_count between 0 and 3),
  status text not null default 'ringing' check (status in ('ringing','accepted','ended','declined','expired')),
  created_at timestamptz not null default statement_timestamp(),
  expires_at timestamptz not null default (statement_timestamp()+interval '45 seconds'),
@@ -140,6 +144,16 @@ begin
     or left(p_sdp,5)<>E'v=0\r\n' or (c.answer is not null and c.answer<>p_sdp) then
     return jsonb_build_object('error','unavailable');end if;
    update care_video_private.calls set answer=p_sdp where id=c.id returning * into c;
+  when 'relay' then
+   if c.status<>'accepted' or c.callee_session is null or p_sdp is not null then return jsonb_build_object('error','unavailable');end if;
+   if my_side then
+    if c.caller_relay_count>=3 or c.caller_relay_at>now_at-interval '8 seconds' then return jsonb_build_object('error','busy');end if;
+    update care_video_private.calls set caller_relay_at=now_at,caller_relay_count=caller_relay_count+1 where id=c.id;
+   else
+    if c.callee_relay_count>=3 or c.callee_relay_at>now_at-interval '8 seconds' then return jsonb_build_object('error','busy');end if;
+    update care_video_private.calls set callee_relay_at=now_at,callee_relay_count=callee_relay_count+1 where id=c.id;
+   end if;
+   return jsonb_build_object('authorized',true);
   when 'clear' then
    -- After caller applies the answer, neither SDP needs to be retained.
    if not my_side or c.status<>'accepted' or c.answer is null or p_sdp is not null then return jsonb_build_object('error','unavailable');end if;

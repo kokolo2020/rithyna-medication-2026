@@ -5,6 +5,8 @@ from pathlib import Path
 from threading import Thread
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
+import os
+REMOTE=os.environ.get("ICARE_TEST_REMOTE_MODE")=="1"
 from playwright.sync_api import sync_playwright, expect
 
 PAPA='11111111-1111-4111-8111-111111111111'
@@ -37,6 +39,10 @@ def serve(r):
   actor=r.request.post_data_json.get('role','papa')
   r.fulfill(json={'accessToken':'fixture-'+actor});return
  assert auth=='Bearer fixture-'+actor
+ if op=='video-relay':
+  assert REMOTE and call and call['status']=='accepted' and r.request.post_data_json=={'id':call['id']}
+  r.fulfill(json={'iceServers':[{'urls':['turns:fixture.invalid:443?transport=tcp'],'username':'fixture-user','credential':'fixture-password'}]})
+  return
  if op=='video-state':
   r.fulfill(json={'call':call_for(actor,True),'nurses':[{'id':NURSE,'name':'Fixture Nurse'}] if actor=='papa' else []});return
  if op=='video-command':
@@ -56,7 +62,7 @@ def serve(r):
    if command=='clear': call['offer']=call['answer']=None
    if command in ('end','decline'):call['status']='ended';call['offer']=call['answer']=None
   r.fulfill(json={'call':call_for(actor),'nurses':[]});return
- values={'session':{'member':{'id':TEAM[actor],'name':'Fixture '+actor,'role':actor},'scheduleAdmin':actor=='papa','videoEnabled':True},
+ values={'session':{'member':{'id':TEAM[actor],'name':'Fixture '+actor,'role':actor},'scheduleAdmin':actor=='papa','videoEnabled':True,'videoRemote':REMOTE},
    'schedule':{'date':'2042-08-06','serverNowMs':STAMP,'slots':[]},'history':{'entries':[]},'members':{'members':[]}}
  r.fulfill(json=values[op])
 
@@ -68,6 +74,17 @@ navigator.mediaDevices.getUserMedia=async opts=>{
  const stream=await original(opts);
  window.fixtureTracks.push(...stream.getTracks());
  return stream;
+};'''
+if REMOTE:
+ instrument += '''
+window.fixtureRelayConfigs=[];
+const NativeRTC=window.RTCPeerConnection;
+window.RTCPeerConnection=class extends NativeRTC{
+ constructor(options){
+  // Exercise the production configuration handoff without contacting a real relay.
+  window.fixtureRelayConfigs.push(options);
+  super({...options,iceServers:[],iceTransportPolicy:"all"});
+ }
 };'''
 with sync_playwright() as p:
  browser=p.chromium.launch(executable_path='/tmp/chromium',args=['--no-sandbox','--allow-loopback-in-peer-connection','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required'])
@@ -103,6 +120,9 @@ with sync_playwright() as p:
   page.wait_for_function("""()=>{const v=document.querySelector('#video-remote');return v.videoWidth>0 &&
    v.srcObject.getAudioTracks().length===1 && v.srcObject.getVideoTracks().length===1}""",timeout=12000)
   assert page.evaluate('fixtureCaptures')==1
+  if REMOTE:
+   assert page.evaluate("fixtureRelayConfigs[0].iceTransportPolicy")== 'relay'
+   assert page.evaluate("fixtureRelayConfigs[0].iceServers[0].username")== 'fixture-user'
   assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
  papa.wait_for_function('()=>document.querySelector("#video-status").textContent.includes("Connected to")')
  assert call['offer'] is None and call['answer'] is None

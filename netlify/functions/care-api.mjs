@@ -3,7 +3,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
-  ["video-state","GET"], ["video-command","POST"],
+  ["video-state","GET"], ["video-command","POST"], ["video-relay","POST"],
   ["message-box","GET"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
@@ -98,7 +98,7 @@ async function readBody(request, maxBody=MAX_BODY) {
   } catch { return null; }
 }
 
-export function createHandler({env = process.env, transport = fetch, demoNames = false, liveOwner = null, amendmentsEnabled = false, clock = Date.now, staffEnabled=false, videoEnabled=false} = {}) {
+export function createHandler({env = process.env, transport = fetch, demoNames = false, liveOwner = null, amendmentsEnabled = false, clock = Date.now, staffEnabled=false, videoEnabled=false, turn=null} = {}) {
   return async function careApi(request) {
     const url = new URL(request.url);
     const action = url.searchParams.get("action") || "";
@@ -211,7 +211,33 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         ...(amendmentsEnabled&&lookup.scheduleAdmin?{amendmentsEnabled:true}:{}),
         ...(staffEnabled&&lookup.scheduleAdmin?{staffPinAdmin:true}:{}),
         ...(staffEnabled&&liveOwner&&(lookup.scheduleAdmin||actor.role==="nurse")?{messagesEnabled:true}:{}) ,
-        ...(videoEnabled&&staffEnabled&&liveOwner&&(lookup.scheduleAdmin||actor.role==="nurse")?{videoEnabled:true}:{})});
+        ...(videoEnabled&&staffEnabled&&liveOwner&&(lookup.scheduleAdmin||actor.role==="nurse")?{videoEnabled:true,...(turn?{videoRemote:true}:{})}:{})});
+      if(action==="video-relay"){
+        if(!videoEnabled||!turn||!staffEnabled||!liveOwner||(!lookup.scheduleAdmin&&actor.role!=="nurse"))return forbidden();
+        const data=await readBody(request);
+        if(typeof data?.id!=="string"||!UUID.test(data.id))return bodyInvalid("Choose an active call.");
+        const check=await upstream("/rest/v1/rpc/care_video_pilot_rpc",{token,body:{p_action:"relay",p_id:data.id,p_recipient:null,p_sdp:null}});
+        if(check.status===401)return unauthenticated();
+        if(check.status===403||check.data?.code==="42501")return forbidden();
+        if(!check.ok)return unavailable();
+        if(check.data?.authorized!==true)return check.data?.error==="busy"?
+          fail(429,"Wait a moment before trying again.","relay_limit"):forbidden();
+        const reply=await transport("https://rtc.live.cloudflare.com/v1/turn/keys/"+turn.id+"/credentials/generate-ice-servers",{
+          method:"POST",headers:{authorization:"Bearer "+turn.token,"content-type":"application/json",accept:"application/json"},
+          body:JSON.stringify({ttl:1200}),signal:AbortSignal.timeout(5000),redirect:"error"
+        });
+        if(!reply.ok)return unavailable();
+        const raw=await reply.json().catch(()=>null);
+        if(!Array.isArray(raw?.iceServers)||raw.iceServers.length>10)return unavailable();
+        const allowed=new Set(["turn:turn.cloudflare.com:3478?transport=udp","turns:turn.cloudflare.com:443?transport=tcp"]);
+        const valid=raw.iceServers.flatMap(item=>{
+          const urls=(Array.isArray(item?.urls)?item.urls:[item?.urls]).filter(u=>allowed.has(u));
+          return urls.length&&[item?.username,item?.credential].every(x=>typeof x==="string"&&x.length>=8&&x.length<=512&&!/\s/.test(x))?
+            [{urls:[...new Set(urls)],username:item.username,credential:item.credential}]:[];
+        });
+        if(!valid.length)return unavailable();
+        return respond(200,{iceServers:valid});
+      }
       if(action==="video-state"||action==="video-command"){
         if(!videoEnabled||!staffEnabled||!liveOwner||(!lookup.scheduleAdmin&&actor.role!=="nurse"))return forbidden();
         const input=action==="video-state"?{action:"state"}:await readBody(request,36000);
@@ -567,11 +593,14 @@ export function createLiveHandler({env=process.env,transport=fetch}={}) {
   const id=env.ICARE_LIVE_OWNER_ID,email=env.ICARE_LIVE_OWNER_LOGIN;
   const url=env.ICARE_LIVE_ORIGIN;
   const db=env.ICARE_LIVE_SUPABASE_URL,key=env.ICARE_LIVE_SUPABASE_PUBLISHABLE_KEY;
+  const turnId=env.ICARE_TURN_KEY_ID,turnToken=env.ICARE_TURN_KEY_TOKEN;
+  const remote=env.ICARE_VIDEO_MODE==="remote";
+  const turn=remote&&/^[a-z0-9_-]{16,128}$/i.test(turnId||"")&&/^[a-z0-9._~-]{16,512}$/i.test(turnToken||"")?{id:turnId,token:turnToken}:null;
   return async request=>{
     if (!UUID.test(id||"") || !/^[^\s@]+@[^\s@]+$/.test(email||"") ||
         new URL(request.url).protocol!=="https:" || url!==new URL(request.url).origin ||
         url==="https://icare-isolated-lab.netlify.app" || !db || !key) return unavailable();
-    return createHandler({transport,liveOwner:{id,email},amendmentsEnabled:true,staffEnabled:env.ICARE_LIVE_STAFF_PIN!=="false",videoEnabled:env.ICARE_ENABLE_VIDEO_PILOT==="true"&&env.ICARE_VIDEO_PILOT_ORIGIN===url,env:{SUPABASE_URL:db,SUPABASE_ANON_KEY:key}})(request);
+    return createHandler({transport,liveOwner:{id,email},amendmentsEnabled:true,staffEnabled:env.ICARE_LIVE_STAFF_PIN!=="false",videoEnabled:env.ICARE_ENABLE_VIDEO_PILOT==="true"&&env.ICARE_VIDEO_PILOT_ORIGIN===url&&(!remote||!!turn),turn,env:{SUPABASE_URL:db,SUPABASE_ANON_KEY:key}})(request);
   };
 }
 
