@@ -20,25 +20,33 @@ const list=["app-shell","sidebar","toggle-nav","session-nav","mobile-nav","works
 const walk=(node,fn)=>fn(node)?node:node?.children.map(x=>walk(x,fn)).find(Boolean);
 const findText=(node,t,tag="button")=>walk(node,n=>n?.tagName===tag&&n.textContent.includes(t));
 const tick=()=>new Promise(r=>setImmediate(r));
-async function run(role,quick=""){
+async function run(role,quick="",roster=false){
  const root=Object.fromEntries(list.map(id=>[id,new Node("div")]));
- const routes=["today","records","notes"].map(route=>{const n=new Node("button");n.dataset.route=route;return n;});
+ const routes=["today","records","notes","roster"].map(route=>{const n=new Node("button");n.dataset.route=route;return n;});
  const listeners={};
  const doc={visibilityState:"visible",addEventListener:(name,fn)=>{listeners[name]=fn;},getElementById:id=>root[id],createElement:t=>new Node(t),createTextNode:t=>new Node("#text",t),createElementNS:(_,t)=>new Node(t),querySelector:()=>null,querySelectorAll:()=>routes};
  const member={id:"self",name:role==="papa"?"Demo Parent":"Demo Nurse",role};
  const slot={id:"slot-a",time:quick==="future"?"20:00:00":"06:00:00",label:"Morning care",items:[{name:"Fictional A",amount:"2 sample units"}]};
  let history=[],calls=[],recordRequests=[],simulateConflict=false, simulateNetwork=false;
- let notes=[];
+ let notes=[], shift={day:"2042-08-06",revision:1,shifts:[{nurseId:"nurse-other",nurseName:"Another Nurse",start:"08:00",end:"18:00",confirmedAt:null}]}, rosterWrites=[];
  let server="2042-08-06T05:01:00Z",serverDay="2042-08-06";
  class TestDate extends Date { constructor(...a){super(...(a.length?a:["2042-08-05T15:01:00Z"]));} }
  doc.querySelectorAll=selector=>selector==="button[data-confirm-time]"?
-  [findText(root.workspace,"Confirm given now")].filter(Boolean):routes;
+  [findText(root.workspace,"Confirm given now")].filter(Boolean):
+  selector.includes('="notes"')?[routes[2]]:selector.includes('="roster"')?[routes[3]]:routes;
  const ctx={document:doc,window:{scrollTo(){},addEventListener(){}},URLSearchParams,Intl,Date:TestDate,Set,crypto:{randomUUID:()=>"12345678-abcd-49ab-9abc-123456789012"},performance:{now:()=>0},setInterval(){},fetch:async(url,opts)=>{
   const q=new URL(url,"https://local.invalid").searchParams, a=q.get("action");calls.push({a,day:q.get("date"),headers:opts.headers});
   const res=(out,status=200)=>({ok:status>=200&&status<300,status,json:async()=>out});
   if(a==="login"){const body=JSON.parse(opts.body);assert.equal(body.password,"synthetic-password");assert.equal(opts.headers.Authorization,undefined);return res({accessToken:"synthetic-token"});}
   assert.equal(opts.headers.Authorization,"Bearer synthetic-token");
-  if(a==="session")return res({member,scheduleAdmin:role==="papa"});
+  if(a==="session")return res({member,scheduleAdmin:role==="papa",rosterEnabled:roster});
+  if(a==="roster"){assert(roster);return res({today:"2042-08-06",days:[shift]});}
+  if(a==="roster-change"){
+   assert(roster);
+   const b=JSON.parse(opts.body);rosterWrites.push(b);
+   shift={...shift,revision:b.revision+1,shifts:b.change==="assign"?b.shifts.map(z=>({...z,nurseName:"Another Nurse",confirmedAt:null})):shift.shifts.map(z=>({...z,confirmedAt:"2042-08-06T05:03:00Z"}))};
+   return res({revision:shift.revision});
+  }
   if(a==="notes"){assert.equal(role,"papa");return res({notes});}
   if(a==="add-note"){assert.equal(role,"papa");const saved={...JSON.parse(opts.body),createdAt:"2042-08-06T18:02:00Z",occurredAt:JSON.parse(opts.body).date==="2042-08-06"&&JSON.parse(opts.body).time==="12:02"?"2042-08-06T05:02:00Z":undefined};notes=[saved];return res({note:saved},201);}
   if(a==="schedule")return res({date:q.get("date")||serverDay,serverNowMs:Date.parse(server),slots:q.get("date")==="2042-08-05"?[{...slot,id:"historic-a",label:"Historical scheduled item"}]:quick==="remaining"?[slot,{...slot,id:"slot-b",time:"14:00",label:"Later care",items:[{name:"Fictional B",amount:"1 sample unit"}]}]:[slot]});
@@ -66,6 +74,47 @@ async function run(role,quick=""){
  const dialog=root["record-dialog"];
  function field(id){const e=walk(dialog,n=>n.id===id);assert(e,id);return e;}
  function form(){return walk(dialog,n=>n.tagName==="form");}
+ if(roster){
+  assert.equal(routes[3].hidden,false);
+  routes[3].emit("click");await tick();
+  assert.match(root.workspace.textContent,/Awaiting check-in/);
+  if(role==="papa"){
+   const currentDay=()=>walk(root.workspace,n=>n.tagName==="article"&&n.textContent.includes("6 Aug 2042"));
+   const set=(id,value)=>{const node=walk(currentDay(),n=>n.id===id);assert(node);node.value=value;node.emit("change");};
+   findText(currentDay(),"Add shift").emit("click");
+   set("roster-nurse-2042-08-06-1","nurse-other");set("roster-from-2042-08-06-1","17:00");set("roster-to-2042-08-06-1","21:00");
+   findText(currentDay(),"Save shifts").emit("click");
+   assert.match(currentDay().textContent,/non-overlapping/);assert.equal(rosterWrites.length,0);
+   set("roster-from-2042-08-06-1","18:00");
+   findText(currentDay(),"Save shifts").emit("click");await tick();
+   assert.deepEqual(rosterWrites[0],{day:"2042-08-06",revision:1,change:"assign",shifts:[
+    {nurseId:"nurse-other",start:"08:00",end:"18:00"},{nurseId:"nurse-other",start:"18:00",end:"21:00"}]});
+   findText(currentDay(),"Edit shift").emit("click");
+   set("roster-from-2042-08-06-0","09:00");
+   findText(currentDay(),"Save shifts").emit("click");await tick();
+   assert.equal(rosterWrites[1].shifts[0].start,"09:00");
+   findText(currentDay(),"Remove shift").emit("click");
+   findText(currentDay(),"Save shifts").emit("click");await tick();
+   assert.deepEqual(rosterWrites[2].shifts,[{nurseId:"nurse-other",start:"18:00",end:"21:00"}]);
+  }else{
+   const btn=findText(root.workspace,"Confirm shift");
+   btn.emit("click");btn.emit("click");await tick();
+   assert.match(root.workspace.textContent,/Shift confirmed/);
+   assert.deepEqual(rosterWrites,[{day:"2042-08-06",revision:1,change:"check-in",start:"08:00"}]);
+  }
+  assert.equal(recordRequests.length,0);
+  return;
+ }
+ if(role==="papa"){
+  const count=calls.length;
+  findText(root.workspace,"Add medication time").emit("click");
+  assert(dialog.open);
+  findText(dialog,"Open Care Notes instead").emit("click");await tick();
+  assert(!dialog.open);
+  assert.match(root.workspace.textContent,/Care Notes/);
+  assert.deepEqual(calls.slice(count).map(x=>x.a),["notes"]);
+  routes[0].emit("click");
+ }
  if(quick){
   const confirm=findText(root.workspace,"Confirm given now");
   assert(confirm);
@@ -175,6 +224,7 @@ async function run(role,quick=""){
 }
 (async()=>{
  await run("papa");await run("nurse");
+ await run("papa","",true);await run("nurse","",true);
  for(const role of ["papa","nurse"])await run(role,"success");
  for(const quick of ["duplicate","network","future","remaining"])await run("papa",quick);
  console.log("Synthetic UI passed: one-tap Bangkok recording, double tap, duplicate, uncertain save, future slot, and existing manual logging and notes.");

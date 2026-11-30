@@ -230,3 +230,63 @@ test("live schedule setup is limited to the configured parent with an admin clai
  assert.equal(calls.filter(c=>c.url.includes("/rpc/")).length,baseline);
  assert.equal((await handler(new Request(req("session").url.replace("ui.invalid","other.invalid")))).status,503);
 });
+
+test("roster is opt-in, uses trusted roles, and forwards only an authenticated versioned change", async () => {
+  let role="papa", trusted=false, calls=[], stale=false;
+  const transport=async (input,opts)=>{
+    const url=new URL(input);
+    switch(url.pathname){
+      case "/auth/v1/user":return json({id:a,user_metadata:{icare_schedule_admin:true},app_metadata:{icare_schedule_admin:trusted}});
+      case "/rest/v1/care_members":return json([member(role)]);
+      case "/rest/v1/rpc/care_read_roster":
+        calls.push(JSON.parse(opts.body));
+        return json([{day:"2042-08-06",revision:1,shifts:[{nurseId:b,nurseName:"Synthetic",start:"08:00",end:"18:00",confirmedAt:null}],team_id:"not returned"}]);
+      case "/rest/v1/rpc/care_write_roster":
+        calls.push(JSON.parse(opts.body));
+        return stale?json({code:"40001"},400):json(2);
+      default:throw new Error(url.pathname);
+    }
+  };
+  const handler=createHandler({env:cfg,transport,rosterEnabled:true,clock:()=>Date.parse("2042-08-05T20:00:00Z")});
+  const off=createHandler({env:cfg,transport});
+  const assign={day:"2042-08-06",revision:1,change:"assign",shifts:[{nurseId:b,start:"08:00",end:"18:00"}]};
+  assert.equal((await off(req("roster&date=2042-08-01"))).status,403);
+  assert.equal((await handler(req("roster&date=2042-08-01"))).status,403);
+  assert.equal(calls.length,0);
+  trusted=true;
+  const roster=await handler(req("roster&date=2042-08-01"));
+  assert.deepEqual(await roster.json(),{days:[{day:assign.day,revision:1,shifts:[{nurseId:b,nurseName:"Synthetic",start:"08:00",end:"18:00",confirmedAt:null}]}],today:"2042-08-06"});
+  assert.deepEqual(calls[0],{p_start:"2042-08-01"});
+  assert.equal((await handler(req("roster-change",{body:assign}))).status,200);
+  assert.deepEqual(calls[1],{p_day:assign.day,p_revision:1,p_action:"assign",p_shifts:assign.shifts,p_start:null});
+  role="nurse";
+  assert.equal((await handler(req("roster-change",{body:assign}))).status,403);
+  assert.equal((await handler(req("roster-change",{body:{...assign,change:"check-in"}}))).status,400);
+  assert.equal(calls.length,2);
+  stale=true;
+  assert.equal((await handler(req("roster-change",{body:{day:assign.day,revision:1,change:"check-in",start:"18:00"}}))).status,409);
+  assert.deepEqual(calls[2],{p_day:assign.day,p_revision:1,p_action:"check-in",p_shifts:null,p_start:"18:00"});
+});
+
+test("therapy pilot uses a separate authorized endpoint; live flag defaults off", async () => {
+  const calls=[];
+  const transport=async (url,opts)=>{
+    const path=new URL(url).pathname; const body=JSON.parse(opts.body || "{}"); calls.push({path,body});
+    if(path==="/auth/v1/token")return json({access_token:"fictional-therapy-token"});
+    if(path==="/rest/v1/rpc/care_therapy_today")return json({role:"therapist",visits:[],day:"2042-08-01"});
+    if(path==="/rest/v1/rpc/care_therapy_check_in")return json(1);
+    if(path==="/auth/v1/user")return json({id:a});
+    if(path==="/rest/v1/care_members")return json([]); // therapist has no medication membership
+    assert.fail(path);
+  };
+  const handler=createHandler({env:cfg,transport,therapyEnabled:true});
+  const disabled=createHandler({env:cfg,transport});
+  assert.equal((await disabled(req("therapy"))).status,403);
+  assert.equal((await handler(req("therapy",{token:false}))).status,401);
+  assert.equal((await handler(req("therapy-login",{token:false,body:{email:"real-address@example.invalid",password:"x"}}))).status,401);
+  assert.equal(calls.length,0);
+  assert.equal((await handler(req("therapy-login",{token:false,body:{email:"therapy-fixture@example.com",password:"x"}}))).status,200);
+  assert.equal((await handler(req("schedule"))).status,403);
+  assert.equal((await handler(req("therapy-update",{body:{visitId:s,version:0,kind:"arrived",note:" @sample "}}))).status,200);
+  assert.deepEqual(calls.at(-1).body,{p_visit:s,p_version:0,p_kind:"arrived",p_note:"@sample"});
+});

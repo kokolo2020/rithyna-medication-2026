@@ -4,7 +4,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
   ["login", "POST"], ["session", "GET"], ["schedule", "GET"],
-  ["history", "GET"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["add-note","POST"]
+  ["history", "GET"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["add-note","POST"], ["roster","GET"], ["roster-change","POST"], ["therapy-login","POST"], ["therapy","GET"], ["therapy-update","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
 const bangkokDay = (instant) => {
@@ -90,7 +90,7 @@ async function readBody(request) {
   } catch { return null; }
 }
 
-export function createHandler({env = process.env, transport = fetch, demoNames = false, liveOwner = null, clock = Date.now} = {}) {
+export function createHandler({env = process.env, transport = fetch, demoNames = false, liveOwner = null, rosterEnabled = false, therapyEnabled = false, clock = Date.now} = {}) {
   return async function careApi(request) {
     const url = new URL(request.url);
     const action = url.searchParams.get("action") || "";
@@ -123,11 +123,48 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       const actor = member(memberships.data[0]);
       if (!actor || actor.id.toLowerCase() !== validated.data.id.toLowerCase()) return {error:forbidden()};
       if(liveOwner && actor.id!==liveOwner.id) return {error:forbidden()};
-      return {actor, scheduleAdmin: Boolean(liveOwner && actor.role==="papa" && validated.data.app_metadata?.icare_schedule_admin===true)};
+      const rosterAdmin=actor.role==="papa" && validated.data.app_metadata?.icare_schedule_admin===true;
+      return {actor, scheduleAdmin:Boolean(liveOwner && rosterAdmin), rosterAdmin};
     };
     const bodyInvalid = error => fail(400, error, "invalid_request");
 
     try {
+      if(action.startsWith("therapy")){
+        if(!therapyEnabled)return forbidden();
+        if(action==="therapy-login"){
+          const {email,password}=await readBody(request)||{};
+          if(typeof email!=="string"||email.length>254||!/^therapy-[a-z0-9-]+@example\.com$/.test(email.trim().toLowerCase())||
+             typeof password!=="string"||!password||password.length>1024)return unauthenticated();
+          const authn=await upstream("/auth/v1/token?grant_type=password",{body:{email:email.trim().toLowerCase(),password}});
+          if(authn.status===429)return fail(429,"Too many sign-in attempts. Try again later.","rate_limited");
+          const token=authn.data?.access_token;
+          if(!authn.ok||typeof token!=="string")return unauthenticated();
+          const check=await upstream("/rest/v1/rpc/care_therapy_today",{token,body:{}});
+          if(!check.ok)return forbidden();
+          return respond(200,{accessToken:token});
+        }
+        const token=/^Bearer ([A-Za-z0-9._~-]{1,8192})$/i.exec(request.headers.get("authorization")||"")?.[1];
+        if(!token)return unauthenticated();
+        if(action==="therapy"){
+          const r=await upstream("/rest/v1/rpc/care_therapy_today",{token,body:{}});
+          if(r.status===401)return unauthenticated();
+          if(r.status===403||r.data?.code==="42501")return forbidden();
+          if(!r.ok||!["papa","therapist"].includes(r.data?.role)||!Array.isArray(r.data.visits))return unavailable();
+          return respond(200,r.data);
+        }
+        const {visitId,version,kind,note=""}=await readBody(request)||{};
+        if(typeof visitId!=="string"||!UUID.test(visitId)||!Number.isInteger(version)||version<0||version>=2147483647||
+          !["on_way","arrived","note"].includes(kind)||typeof note!=="string"||Array.from(note.trim()).length>160||
+          (kind==="note"&&!note.trim()))return bodyInvalid("Check the appointment and short note.");
+        const r=await upstream("/rest/v1/rpc/care_therapy_check_in",{token,
+          body:{p_visit:visitId,p_version:version,p_kind:kind,p_note:note.trim()}});
+        if(r.status===401)return unauthenticated();
+        if(r.status===403||r.data?.code==="42501")return forbidden();
+        if(r.data?.code==="40001")return fail(409,"Refresh the appointment before retrying.","therapy_conflict");
+        if(r.data?.code==="22023")return bodyInvalid("This status cannot be recorded.");
+        if(!r.ok||r.data!==version+1)return unavailable();
+        return respond(200,{version:r.data});
+      }
       if (action === "login") {
         const body = await readBody(request);
         const byName = typeof body?.name === "string";
@@ -155,7 +192,35 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       if (lookup.error) return lookup.error;
       const actor = lookup.actor;
 
-      if (action === "session") return respond(200, lookup.scheduleAdmin ? {member:actor,scheduleAdmin:true} : {member:actor});
+      const canRoster = rosterEnabled && (actor.role==="nurse" || lookup.rosterAdmin);
+      if (action === "session") return respond(200, {member:actor,...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),...(canRoster?{rosterEnabled:true}:{})});
+      if (action === "roster" || action === "roster-change") {
+        if (!canRoster) return forbidden();
+        if (action === "roster") {
+          const start=url.searchParams.get("date");
+          if (!realDate(start) || start>"2100-01-01") return bodyInvalid("Choose a valid roster date.");
+          const r=await upstream("/rest/v1/rpc/care_read_roster",{token,body:{p_start:start}});
+          if (r.status===403 || r.data?.code==="42501") return forbidden();
+          if (!r.ok || !Array.isArray(r.data)) return unavailable();
+          return respond(200,{days:r.data.map(x=>({day:x.day,revision:x.revision,shifts:Array.isArray(x.shifts)?x.shifts.map(z=>({nurseId:z.nurseId,nurseName:z.nurseName,start:z.start,end:z.end,confirmedAt:z.confirmedAt})):[]})),
+            today:bangkokDay(new Date(clock()))});
+        }
+        const {day,revision,change,shifts,start}=await readBody(request)||{};
+        const validShifts=Array.isArray(shifts)&&shifts.length<=8&&shifts.every(s=>s && typeof s.nurseId==="string"&&UUID.test(s.nurseId)&&
+          typeof s.start==="string"&&TIME.test(s.start)&&typeof s.end==="string"&&TIME.test(s.end)&&s.start<s.end);
+        if (!realDate(day) || !Number.isInteger(revision) || revision<0 || revision>=2147483647 ||
+            !["assign","check-in"].includes(change) || (change==="assign"?(!validShifts||start!=null):(typeof start!=="string"||!TIME.test(start)||shifts!=null)))
+          return bodyInvalid("Check the roster date and shift times.");
+        if ((change==="assign"&&!lookup.rosterAdmin)||(change==="check-in"&&actor.role!=="nurse")) return forbidden();
+        const r=await upstream("/rest/v1/rpc/care_write_roster",{token,body:{p_day:day,p_revision:revision,p_action:change,
+          p_shifts:change==="assign"?shifts.map(({nurseId,start,end})=>({nurseId,start,end})):null,p_start:change==="check-in"?start:null}});
+        if (r.ok && Number.isInteger(r.data) && r.data===revision+1) return respond(200,{revision:r.data});
+        if (r.status===401) return unauthenticated();
+        if (r.status===403 || r.data?.code==="42501") return forbidden();
+        if (r.data?.code==="40001") return fail(409,"Roster changed. Refresh and review.","roster_conflict");
+        if (r.data?.code==="22023") return bodyInvalid("The roster date is no longer editable.");
+        return unavailable();
+      }
       if (action === "notes" || action === "add-note") {
         if (!liveOwner || actor.id!==liveOwner.id) return forbidden();
         const publicNote = row => ({id:row.id,text:row.body,createdAt:row.created_at,occurredAt:row.occurred_at ?? null});
@@ -274,7 +339,7 @@ export function createPilotHandler({env = process.env, transport = fetch} = {}) 
     try { allowed = new URL(env.ICARE_PILOT_ORIGIN); } catch { return unavailable(); }
     if (allowed.protocol !== "https:" || allowed.origin !== env.ICARE_PILOT_ORIGIN ||
         allowed.origin !== new URL(request.url).origin) return unavailable();
-    return createHandler({transport, demoNames:allowed.origin==="https://icare-isolated-lab.netlify.app", env:{
+    return createHandler({transport, therapyEnabled:allowed.origin==="https://icare-isolated-lab.netlify.app" && env.ICARE_PILOT_THERAPY==="true", rosterEnabled:allowed.origin==="https://icare-isolated-lab.netlify.app" && env.ICARE_PILOT_ROSTER==="true", demoNames:allowed.origin==="https://icare-isolated-lab.netlify.app", env:{
       SUPABASE_URL:env.ICARE_PILOT_SUPABASE_URL,
       SUPABASE_ANON_KEY:env.ICARE_PILOT_SUPABASE_PUBLISHABLE_KEY
     }})(request);

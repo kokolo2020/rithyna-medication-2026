@@ -2,7 +2,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const state = {
-  token:null, member:null, scheduleAdmin:false, members:[], slots:[], rows:[], route:"today",
+  token:null, member:null, scheduleAdmin:false, rosterEnabled:false, rosterRead:0, members:[], slots:[], rows:[], route:"today",
   load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteWhen:null, noteRetry:null, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
 };
 const tz = "Asia/Bangkok";
@@ -57,7 +57,7 @@ async function api(action,{method="GET",data,token=state.token,date}={}) {
 }
 function signout(message="") {
  clockAnchor=null;
- state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.members=[];state.slots=[];state.rows=[];state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
+ state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.members=[];state.slots=[];state.rows=[];state.route="today";state.load="idle";state.day="";state.rosterEnabled=false;state.rosterRead++;state.notes=[];state.noteStatus="idle";state.noteDraft="";state.noteWhen=null;state.noteRetry=null;state.noteBusy=false;state.noteRead++;state.uncertain=new Set();state.confirming=new Set();
  if($("record-dialog").open)$("record-dialog").close();
  $("record-dialog").replaceChildren();$("workspace").replaceChildren();$("password").value="";
  $("login-error").textContent="";$("login-error").hidden=true;
@@ -66,6 +66,7 @@ function signout(message="") {
 function shell(){
  const ready=!!state.member;
  for(const n of document.querySelectorAll('[data-route="notes"]'))n.hidden=!state.scheduleAdmin;
+ for(const n of document.querySelectorAll('[data-route="roster"]'))n.hidden=!state.rosterEnabled;
  $("app-shell").classList.toggle("signed",ready);$("app-shell").classList.toggle("collapsed",state.collapsed);
  for(const id of ["sidebar","toggle-nav","session-nav","mobile-nav","workspace"])$(id).hidden=!ready;
  $("signin").hidden=ready;
@@ -78,7 +79,7 @@ function shell(){
  const toggle=$("toggle-nav");
  toggle.setAttribute("aria-expanded",String(!state.collapsed));toggle.setAttribute("aria-label",state.collapsed?"Show menu":"Hide menu");toggle.title=state.collapsed?"Show menu":"Hide menu";
 }
-function route(to){if(!state.member||(!["today","records"].includes(to)&&!(state.scheduleAdmin&&to==="notes")))return;state.route=to;render();if(to==="notes")void loadNotes();window.scrollTo(0,0);}
+function route(to){if(!state.member||(!["today","records"].includes(to)&&!(state.scheduleAdmin&&to==="notes")&&!(state.rosterEnabled&&to==="roster")))return;state.route=to;render();if(to==="notes")void loadNotes();if(to==="roster")void loadRoster();window.scrollTo(0,0);}
 function dataShape(data,key){if(!Array.isArray(data?.[key]))throw new ApiError(502,"invalid_response");return data[key];}
 async function loadCare({silent=false}={}){
  if(!state.member)return false;
@@ -146,13 +147,14 @@ function render(){
   if(n.dataset.route===state.route)n.setAttribute("aria-current","page");else n.removeAttribute("aria-current");
  }
  const root=$("workspace");
+ if(state.route==="roster"&&state.rosterEnabled){if(!root.querySelector?.("#roster-view"))root.replaceChildren(el("div","", "Loading roster…"));return;}
  if(state.route==="notes"&&state.scheduleAdmin){renderNotes(root);return;}
  const today=state.route==="today";
  const head=hero(today?"Today":"Records",today?showDate(state.day||now().day):"Medication administration history");
  const caption=el("div","",el("h2","",today?"Medication schedule":"Administration log"),
   today?el("small","","Confirm only after all items shown were given. Not recorded does not mean not given."):null);
  const actions=el("div","hero-inline",refreshButton());
- if(today&&state.load==="ready"&&state.scheduleAdmin)actions.prepend(button("Add time","plus","button primary",()=>manageSlot()));
+ if(today&&state.load==="ready"&&state.scheduleAdmin)actions.prepend(button("Add medication time","plus","button primary",()=>manageSlot()));
  if(today&&state.load==="ready"&&state.scheduleAdmin&&state.slots.some(s=>recorded(s.id,state.day)))
   actions.append(button("Manage schedule","calendar","button",showScheduleSettings));
  if(!today&&state.load==="ready")actions.prepend(button("Log past dose","plus","button primary",()=>openRecord()));
@@ -197,6 +199,106 @@ function render(){
   }root.append(list);
  }
  syncClock();
+}
+
+async function loadRoster(start=now().day.slice(0,7)+"-01"){
+ const root=$("workspace"),v=state.version,r=++state.rosterRead;
+ const current=()=>v===state.version&&r===state.rosterRead&&state.route==="roster";
+ if(!current()||!state.rosterEnabled)return;
+ const base=hero("Roster","Bangkok coverage · automatic alerts are off");
+ base.id="roster-view";
+ const month=input("month","roster-month",start.slice(0,7));month.required=true;month.min="2000-01";month.max="2099-12";
+ month.addEventListener("change",()=>{if(/^[0-9]{4}-[0-9]{2}$/.test(month.value))void loadRoster(month.value+"-01");});
+ const feed=el("div","entries",empty("Loading roster","Getting the latest coverage.","clock"));
+ root.replaceChildren(base,el("div","actions",label("Month","calendar",month),button("Refresh roster","refresh","button",()=>void loadRoster(start))),feed);
+ syncClock();
+ try{
+  const data=await api("roster",{date:start});
+  if(!current())return;
+  const days=dataShape(data,"days"), today=data.today;
+  if(!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(today))throw new ApiError(502);
+  const papa=state.member.role==="papa";
+  const staff=papa ? dataShape(await api("members"),"members").filter(x=>x.role==="nurse") : [];
+  if(!current())return;
+  const list=[];
+  const limit=new Date(Date.parse(today)+62*864e5).toISOString().slice(0,10);
+  const d=new Date(start+"T00:00:00Z");
+  for(;d.toISOString().slice(0,7)===start.slice(0,7);d.setUTCDate(d.getUTCDate()+1)){
+   const day=d.toISOString().slice(0,10), row=days.find(x=>x.day===day), revision=row?.revision??0;
+   if(!papa&&!row)continue;
+   const shifts=Array.isArray(row?.shifts)?row.shifts:[];
+   const details=el("div","",el("strong","",showDate(day)));
+   const shiftList=el("div","roster-shifts");
+   details.append(shiftList);
+   const card=el("article","card entry roster-card",tile("calendar"),details);
+   const editable=papa&&day>=today&&day<=limit;
+   const draft=shifts.map(z=>({...z,editing:false}));
+   const feedback=el("p","meta");feedback.setAttribute("aria-live","polite");
+   const actions=el("div","actions");
+   let busy=false,dirty=false;
+   const save=async(change,payload)=>{
+    if(busy||!current())return;
+    busy=true;paint();
+    try{await api("roster-change",{method:"POST",data:{day,revision,change,...payload}});
+      if(current()){say(change==="assign"?"Shifts saved.":"Shift confirmed.");void loadRoster(start);}
+    }catch(e){
+      if(!current())return;if(e.status===401){signout("Your session expired. Sign in again.");return;}
+      if(e.status===400){busy=false;feedback.textContent="Check the shift times and try again.";paint();return;}
+      say("Change not confirmed. Review the refreshed roster before retrying.",true);void loadRoster(start);
+    }
+   };
+   function paint(){
+    shiftList.replaceChildren();
+    actions.replaceChildren();
+    if(!draft.length)shiftList.append(el("p","muted","Unassigned"));
+    for(const z of draft){
+     const item=el("div","roster-shift");
+     if(editable&&z.editing){
+      const key=day+"-"+draft.indexOf(z);
+      const choice=el("select");choice.id="roster-nurse-"+key;
+      for(const [id,name] of [["","Choose a nurse"],...staff.map(m=>[m.id,m.name])]){
+       const o=el("option","",name);o.value=id;choice.append(o);
+      }
+      choice.value=z.nurseId;
+      const from=input("time","roster-from-"+key,z.start),through=input("time","roster-to-"+key,z.end);
+      for(const [node,field] of [[choice,"nurseId"],[from,"start"],[through,"end"]]){
+       node.disabled=busy;node.addEventListener("change",()=>{z[field]=node.value;dirty=true;});
+      }
+      item.append(el("div","roster-fields",label("Nurse","calendar",choice),label("Start","clock",from),label("End","clock",through)));
+     }else{
+      item.append(el("p","",""+z.start+"–"+z.end+" · "+(z.nurseName||"Assigned nurse")),
+       el("p","meta",z.confirmedAt?"Shift confirmed":"Awaiting check-in"));
+     }
+     if(editable&&!busy){
+      if(!z.editing)item.append(button("Edit shift","note","button",()=>{z.editing=true;paint();}));
+      item.append(button("Remove shift",null,"button",()=>{draft.splice(draft.indexOf(z),1);dirty=true;paint();}));
+     }else if(!papa&&!busy&&day===today&&!z.confirmedAt){
+      item.append(button("Confirm shift","check","button primary",()=>void save("check-in",{start:z.start})));
+     }
+     shiftList.append(item);
+    }
+    if(editable&&!busy){
+     if(draft.length<8)actions.append(button("Add shift","plus","button",()=>{draft.push({nurseId:"",start:"",end:"",editing:true});paint();}));
+     actions.append(button("Save shifts","check","button primary",()=>{
+      if(!dirty)return;
+      const planned=draft.map(({nurseId,start,end})=>({nurseId,start,end})).sort((a,b)=>a.start.localeCompare(b.start));
+      if(planned.some((z,k)=>!z.nurseId||!hm(z.start)||!hm(z.end)||z.start>=z.end||(k&&planned[k-1].end>z.start))){
+       feedback.textContent="Choose a nurse and enter valid, non-overlapping shift times.";return;
+      }
+      feedback.textContent="";void save("assign",{shifts:planned});
+     }));
+    }
+   }
+   details.append(actions,feedback);
+   paint();
+   list.push(card);
+  }
+  feed.replaceChildren(...(list.length?list:[empty("No assignments this month","Ask Papa to check the roster.","calendar")]));
+ }catch(e){
+  if(!current())return;
+  if(e.status===401){signout("Your session expired. Sign in again.");return;}
+  feed.replaceChildren(empty("Roster unavailable","Refresh to try again. No shift or reminder has been confirmed.","calendar"));
+ }
 }
 
 const noteDateFmt=new Intl.DateTimeFormat("en-GB",{timeZone:tz,dateStyle:"medium",timeStyle:"short"});
@@ -286,7 +388,7 @@ function showScheduleSettings(){
 function manageSlot(existing,remove=false){
  if(!state.scheduleAdmin||state.load!=="ready"||$("record-dialog").open)return;
  const dialog=$("record-dialog"),version=state.version;
- const title=el("h2","",remove?"Remove schedule time":existing?"Edit schedule time":"Add schedule time");title.id="record-title";
+ const title=el("h2","",remove?"Remove medication time":existing?"Edit medication time":"Add medication time");title.id="record-title";
  const form=el("form"),list=el("div","schedule-items"),feedback=el("p","error");
  feedback.setAttribute("role","alert");
  const time=input("time","setup-time",hm(existing?.time)), name=input("text","setup-label",existing?.label||"");
@@ -304,6 +406,9 @@ function manageSlot(existing,remove=false){
  }
  form.append(title,el("p","muted",remove?"Stop this schedule time from tomorrow (Bangkok time). Past records stay unchanged.":existing?"Changes take effect tomorrow (Bangkok time). Past records stay unchanged.":"For medications only. Check the name and amount against the care instructions. To log a care observation, use the Notes tab instead."));
  if(!remove){
+  if(!existing)form.append(button("Open Care Notes instead","note","button",()=>{
+   dialog.close();dialog.replaceChildren();route("notes");
+  }));
   form.append(el("div","fields",label("Bangkok time","clock",time),label("Schedule label","note",name)),list,button("Add medication", "plus","button",()=>addItem()));
   for(const item of existing?.items||[{}])addItem(item);
  }else form.append(el("p","",hm(existing.time)+" · "+existing.label));
@@ -478,7 +583,7 @@ $("login-form").addEventListener("submit",async e=>{
   const session=await api("session",{token:auth.accessToken});
   if(v!==state.version)return;
   if(!session.member?.id||!session.member?.name||!["papa","nurse"].includes(session.member.role))throw new ApiError(403);
-  state.token=auth.accessToken;state.member=session.member;state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.route="today";
+  state.token=auth.accessToken;state.member=session.member;state.scheduleAdmin=session.scheduleAdmin===true&&session.member.role==="papa";state.rosterEnabled=session.rosterEnabled===true;state.route="today";
   $("email").value="";say();shell();void loadCare();
  }catch(ex){
   if(v!==state.version)return;

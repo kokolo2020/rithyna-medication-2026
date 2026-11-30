@@ -34,11 +34,15 @@ try {
   await db.exec(await readFile(new URL('test/care-notes-smoke.sql',repo),'utf8'));
   await db.exec(await readFile(new URL('schedule-admin.sql',repo),'utf8'));
   await db.exec(await readFile(new URL('test/schedule-admin-smoke.sql',repo),'utf8'));
+  await db.exec(await readFile(new URL('care-roster.sql',repo),'utf8'));
+  await db.exec(await readFile(new URL('test/roster-smoke.sql',repo),'utf8'));
+  await db.exec(await readFile(new URL("care-therapy.sql",repo),"utf8"));
+  await db.exec(await readFile(new URL("test/therapy-smoke.sql",repo),"utf8"));
   const raw = await readFile(new URL('test/db-smoke.sql',repo),'utf8');
   const smoke = raw.split('\n').filter(x=>!x.trimStart().startsWith('\\')).join('\n')
     .replace(":'care_disposable_staging'", "'I_VERIFIED_DISPOSABLE_STAGING'");
   await db.exec(smoke);
-  const result = await db.query('select (select count(*)::int from auth.users) users, (select count(*)::int from public.care_entries) entries, (select count(*)::int from public.care_teams) teams');
-  assert.deepEqual(result.rows[0],{users:0,entries:0,teams:0});
+  const result = await db.query('select (select count(*)::int from auth.users) users, (select count(*)::int from public.care_entries) entries, (select count(*)::int from public.care_teams) teams, (select count(*)::int from public.care_roster_days) roster');
+  assert.deepEqual(result.rows[0],{users:0,entries:0,teams:0,roster:0});
   console.log('PASS: real embedded PostgreSQL schema, RLS, role attribution, schedule snapshots, duplicates; fixtures rolled back. Auth gateway/claims ingestion simulated.');
 } finally { await db.close(); }

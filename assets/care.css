@@ -17,3 +17,17 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .schedule-items{display:grid;gap:8px}.schedule-item{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;padding:10px}
 @media(max-width:520px){.schedule-item{grid-template-columns:1fr}}
 .note-form{padding:16px;margin:1rem 0;display:grid;gap:10px}.note-form h2,.note-form p{margin:0}.note-form .button{justify-self:start}
+@media(max-width:480px){
+ #mobile-nav button{gap:4px;padding-inline:6px}
+ .roster-card>.actions{grid-column:2;justify-content:flex-start}
+}
+.roster-shifts{display:grid;gap:8px;margin-block:12px}
+.roster-shift{padding:10px;border:1px solid var(--line);border-radius:10px}
+.roster-shift p{margin:0 0 5px}
+.roster-shift button{margin:5px 5px 0 0}
+.roster-fields{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px}
+@media(max-width:480px){.roster-fields{grid-template-columns:1fr 1fr}.roster-fields>.field:first-child{grid-column:1/-1}.roster-card .actions{flex-wrap:wrap}}
+.therapy-card{padding:16px;max-width:620px}
+.therapy-card h3{margin:0}
+.therapy-actions,.therapy-note{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.therapy-note input{flex:1;min-width:125px}
