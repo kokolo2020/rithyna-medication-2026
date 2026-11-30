@@ -32,7 +32,7 @@ async function run(role,quick=""){
  let server="2042-08-06T05:01:00Z",serverDay="2042-08-06";
  class TestDate extends Date { constructor(...a){super(...(a.length?a:["2042-08-05T15:01:00Z"]));} }
  doc.querySelectorAll=selector=>selector==="button[data-confirm-time]"?
-  [findText(root.workspace,"Confirm given now")].filter(Boolean):routes;
+  [findText(root.workspace,"Given at")].filter(Boolean):routes;
  const ctx={document:doc,window:{scrollTo(){},addEventListener(){}},URLSearchParams,Intl,Date:TestDate,Set,crypto:{randomUUID:()=>"12345678-abcd-49ab-9abc-123456789012"},performance:{now:()=>0},setInterval(){},fetch:async(url,opts)=>{
   const q=new URL(url,"https://local.invalid").searchParams, a=q.get("action");calls.push({a,day:q.get("date"),headers:opts.headers});
   const res=(out,status=200)=>({ok:status>=200&&status<300,status,json:async()=>out});
@@ -68,7 +68,7 @@ async function run(role,quick=""){
  function field(id){const e=walk(dialog,n=>n.id===id);assert(e,id);return e;}
  function form(){return walk(dialog,n=>n.tagName==="form");}
  if(quick){
-  const confirm=findText(root.workspace,"Confirm given now");
+  const confirm=findText(root.workspace,"Given at");
   assert(confirm);
   simulateConflict=quick==="duplicate";simulateNetwork=quick==="network";
   assert.equal(confirm.disabled,quick==="future");
@@ -78,11 +78,11 @@ async function run(role,quick=""){
   assert.equal(dialog.open,false);
   assert.equal(recordRequests.length,quick==="future"?0:1);
   if(quick==="future"){
-   findText(root.workspace,"Log details").emit("click");
+   findText(root.workspace,"Log different time").emit("click");
    assert.equal(dialog.open,true);
    assert.equal(recordRequests.length,0);
   }else{
-   assert.deepEqual(recordRequests[0],{slotId:"slot-a",scheduledDate:"2042-08-06",actualDate:"2042-08-06",actualTime:"12:01"});
+   assert.deepEqual(recordRequests[0],{slotId:"slot-a",scheduledDate:"2042-08-06",actualDate:"2042-08-06",actualTime:"06:00"});
    if(quick==="success"||quick==="remaining"){
     const pendingCards=walk(root.workspace,n=>n.className==="doses");
     assert.doesNotMatch(pendingCards?.textContent||"",/Fictional A/);
@@ -97,22 +97,22 @@ async function run(role,quick=""){
      assert.match(dialog.textContent,/Morning care/);dialog.close();
     }else assert.equal(findText(root.workspace,"Manage schedule"),undefined);
     findText(root.workspace,"View today’s progress").emit("click");await tick();
-    assert.match(walk(root.workspace,n=>n.className==="progress-timeline").textContent,/12:01.*Given.*Fictional A/);
+    assert.match(walk(root.workspace,n=>n.className==="progress-timeline").textContent,/06:00.*Given.*Fictional A/);
     if(quick==="remaining")assert.match(root.workspace.textContent,/1 of 2 scheduled slots recorded/);
-    assert.equal(findText(root.workspace,"Confirm given now"),undefined);
+    assert.equal(findText(root.workspace,"Given at"),undefined);
     findText(root.workspace,"View records").emit("click");
     assert.match(root.workspace.textContent,/Fictional A/);
-    assert(root.workspace.textContent.includes("Given by "+member.name+" · Logged by "+member.name));
+    assert(root.workspace.textContent.includes("Given by "+member.name+" · Confirmed by "+member.name));
    }else{
     assert.match(root.workspace.textContent,/Check status/);
-    assert.equal(findText(root.workspace,"Confirm given now"),undefined);
-    assert.equal(findText(root.workspace,"Log details"),undefined);
+    assert.equal(findText(root.workspace,"Given at"),undefined);
+    assert.equal(findText(root.workspace,"Log different time"),undefined);
     assert.doesNotMatch(root.notice.textContent,/Given record saved/);
    }
   }
   return;
  }
- findText(root["workspace"],"Log details").emit("click");
+ findText(root["workspace"],"Log different time").emit("click");
  field("actual-time").value="08:02";
  await form().emit("submit");assert.equal(recordRequests.length,0);assert.match(dialog.textContent,/already given before saving/);
  field("given-confirmed").checked=true;
@@ -121,7 +121,7 @@ async function run(role,quick=""){
  assert.equal(recordRequests.length,1);
  assert.equal(recordRequests[0].actualDate,"2042-08-06");
  assert.equal(recordRequests[0].givenById,role==="papa"?"nurse-other":undefined);
- assert.equal(findText(root["workspace"],"Confirm given"),undefined);
+ assert.equal(findText(root["workspace"],"Given at"),undefined);
  assert.equal(walk(root.workspace,n=>n.className==="progress-timeline"),undefined);
  assert.match(root["workspace"].textContent,/No doses left to record today/);
  findText(root.workspace,"View today’s progress").emit("click");await tick();
@@ -129,7 +129,7 @@ async function run(role,quick=""){
  assert.match(root["workspace"].textContent,/Today’s progress/);
  assert.match(root["workspace"].textContent,/1 of 1 scheduled slots recorded/);
  findText(root["workspace"],"View records").emit("click");
- assert.match(root["workspace"].textContent,role==="papa"?/Given by Another Nurse · Logged by Demo Parent/:/Given by Demo Nurse · Logged by Demo Nurse/);
+ assert.match(root["workspace"].textContent,role==="papa"?/Given by Another Nurse · Confirmed by Demo Parent/:/Given by Demo Nurse · Confirmed by Demo Nurse/);
  findText(root["workspace"],"Log past dose").emit("click");await tick();
  assert.equal(field("actual-date").value,"");
  field("actual-date").value="2042-08-06";

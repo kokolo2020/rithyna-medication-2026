@@ -166,7 +166,7 @@ function dayProgress(){
   if(parts.year+"-"+parts.month+"-"+parts.day!==state.day)continue;
   entries.push({time:timeFmt.format(date),kind:"note",row:n,id:val(n.id)});
  }
- entries.sort((a,b)=>(a.time||"99:99").localeCompare(b.time||"99:99")||a.kind.localeCompare(b.kind)||a.id.localeCompare(b.id));
+ entries.sort((a,b)=>(a.time||"99:99").localeCompare(b.time||"99:99")||a.kind.localeCompare(b.kind)||hm(a.row.scheduledTime).localeCompare(hm(b.row.scheduledTime))||a.id.localeCompare(b.id));
  const head=el("div","day-progress-head",tile(complete?"check":"history",complete?"green":"purple"),
   el("div","day-progress-copy",el("h2","","Recorded today"),
    el("p","muted",total?done+" of "+total+" scheduled slots recorded":"No medication scheduled today.")),
@@ -179,7 +179,8 @@ function dayProgress(){
   body.append(el("li","progress-event "+e.kind,
    el("time","",e.time||"Time unavailable"),
    el("div","progress-event-copy",el("div","progress-event-head",el("strong","",title),
-     el("span","progress-type",badge)),isNote?el("p","entry-note",val(r.text)):medList(r.items))));
+     el("span","progress-type",badge)),isNote?el("p","entry-note",val(r.text)):medList(r.items),
+     isNote?null:confirmationDetails(r))));
  }
  const noteProblem=state.scheduleAdmin&&state.noteStatus==="error"?el("p","muted","Today’s notes couldn’t load. Tap Refresh to try again."):null;
  const noteLoading=state.scheduleAdmin&&(state.noteStatus==="idle"||state.noteStatus==="loading")?el("p","muted","Loading today’s notes…"):null;
@@ -206,7 +207,7 @@ function render(){
  const today=state.route==="today";
  const head=hero(today?"Today":"Records",today?showDate(state.day||now().day):"Medication administration history");
  const caption=el("div","",el("h2","",today?"Medication schedule":"Administration log"),
-  today?el("small","","Confirm only after all items shown were given. Not recorded does not mean not given."):null);
+  today?el("small","","Use “Given at” only if all items were given at that time. Otherwise, tap “Log different time.” Not recorded does not mean not given."):null);
  const actions=el("div","hero-inline",refreshButton());
  if(today)actions.append(button("View today’s progress","history","button",()=>route("progress")));
  if(today&&state.scheduleAdmin)actions.prepend(button("Add note","plus","button primary",()=>route("notes")));
@@ -234,10 +235,10 @@ function render(){
    const a=el("div","actions");
    if(!unknown&&!saving&&hasItems){
     if(hm(s.time)){
-     const confirm=button("Confirm given now","check","button primary",()=>void confirmNow(s,day));
+     const confirm=button("Given at "+hm(s.time),"check","button primary",()=>void confirmAtScheduledTime(s,day));
      confirm.dataset.confirmTime=hm(s.time);a.append(confirm);
     }
-    a.append(button("Log details","clock","button",()=>{if(state.day===day)openRecord(s);}));
+    a.append(button("Log different time","clock","button",()=>{if(state.day===day)openRecord(s);}));
    }
    collection.append(el("article","card dose",heading,body,a.childElementCount?a:null));
   }
@@ -252,6 +253,12 @@ function render(){
 
 // Use the saved Bangkok administration date and time, not the scheduled
 // date or the timestamp when the record was saved.
+function confirmationDetails(row){
+ const person="Given by "+val(row.givenBy,"Unknown")+" · Confirmed by "+val(row.loggedBy,"Unknown");
+ const saved=Date.parse(row.recordedAt||"");
+ return el("div","confirmation-details",el("p","meta",person),
+  Number.isFinite(saved)?el("p","meta","Confirmation saved: "+noteStamp(row.recordedAt)):null);
+}
 function groupedHistory(rows){
  const groups=new Map();
  for(const e of rows){
@@ -267,7 +274,7 @@ function groupedHistory(rows){
  for(const day of days){
   const group=groups.get(day);
   const entryTime=e=>hm(e.actualTime)||"99:99";
-  group.sort((a,b)=>entryTime(a).localeCompare(entryTime(b))||val(a.id).localeCompare(val(b.id)));
+  group.sort((a,b)=>entryTime(a).localeCompare(entryTime(b))||hm(a.scheduledTime).localeCompare(hm(b.scheduledTime))||val(a.id).localeCompare(val(b.id)));
   const section=el("details","card history-day");
   section.open=state.historyOpenDays.has(day);
   section.addEventListener("toggle",()=>{
@@ -281,7 +288,7 @@ function groupedHistory(rows){
   for(const e of group){
    const body=el("div","",el("h3","",val(e.slotLabel,"Scheduled dose")),el("time","",hm(e.actualTime)||"Time unavailable"),
      el("p","meta","Scheduled: "+showDate(e.scheduledDate)+(hm(e.scheduledTime)?" · "+hm(e.scheduledTime):"")),medList(e.items),
-     el("p","meta","Given by "+val(e.givenBy,"Unknown")+" · Logged by "+val(e.loggedBy,"Unknown")),e.note?el("p","entry-note",val(e.note)):null);
+     confirmationDetails(e),e.note?el("p","entry-note",val(e.note)):null);
    list.append(el("article","card entry",tile("history"),body,status(true,"Given")));
   }
   section.append(heading,list);wrapper.append(section);
@@ -436,7 +443,7 @@ function manageSlot(existing,remove=false){
  });
 }
 
-async function confirmNow(slot,day){
+async function confirmAtScheduledTime(slot,day){
  const stamp=now(), v=state.version, key=requestKey(slot.id,day);
  if(!state.member||state.load!=="ready"||!clockAnchor||$("record-dialog").open||
     day!==state.day||day!==stamp.day||!hm(slot.time)||stamp.time<hm(slot.time)||
@@ -444,7 +451,7 @@ async function confirmNow(slot,day){
     recorded(slot.id,day)||state.uncertain.has(key)||state.confirming.has(key))return;
  state.confirming.add(key);say();render();
  try{
-  const {entry}=await api("record",{method:"POST",data:{slotId:slot.id,scheduledDate:day,actualDate:stamp.day,actualTime:stamp.time}});
+  const {entry}=await api("record",{method:"POST",data:{slotId:slot.id,scheduledDate:day,actualDate:stamp.day,actualTime:hm(slot.time)}});
   if(v!==state.version)return;
   if(!entry?.id||String(entry.slotId)!==String(slot.id)||entry.scheduledDate!==day)throw new ApiError(502);
   state.rows=[entry,...state.rows.filter(x=>x.id!==entry.id)];
@@ -490,7 +497,7 @@ function openRecord(initialSlot){
  if(initialSlot){schedDate.disabled=true;slot.disabled=true;}
  const fieldGroup=el("div","fields",label("Scheduled date","calendar",schedDate),label("Scheduled dose","pill",slot));
  form.append(title,el("p","muted","Record only a dose that has already been given."),fieldGroup,notice,sample,el("div","fields",label("Actual date given","calendar",actualDate),label("Actual time given","clock",actualTime)),
-  label("Given by","person",person),el("p","meta","Logged by "+member.name),label("Note (optional)","note",note),
+  label("Given by","person",person),el("p","meta","Confirmed by "+member.name),label("Note (optional)","note",note),
   checkedLabel,error,el("div","actions",cancel,submit));
  dialog.replaceChildren(form);
  const err=(message="")=>{error.textContent=message;error.hidden=!message;};
