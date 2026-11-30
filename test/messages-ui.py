@@ -37,7 +37,17 @@ with sync_playwright() as p:
    if action=='send-message':
     body=r.request.post_data_json
     assert body['recipient']==(nurse_id if actor=='papa' else None)
-    sent.insert(0,dict(body=body['text'],sender_kind=actor,staff_name='Fixture Nurse',sent_at=now))
+    sent.insert(0,dict(body=body['text'],sender_kind=actor,staff_name='Fixture Nurse',sent_at=now,id=body['id'],message_sender=key if actor=='papa' else None))
+    r.fulfill(json={'sent':True});return
+   if action=='respond-message':
+    assert actor=='nurse'
+    body=r.request.post_data_json
+    original=next(m for m in sent if m.get('id')==body['message'])
+    assert original['message_sender']==body['sender']
+    if body['kind']=='ack':original['acknowledged']=True
+    else:
+     original['replied']=True
+     sent.insert(0,dict(body=body['text'],sender_kind='nurse',staff_name='Fixture Nurse',sent_at=now,response_kind='reply',in_reply_to=original['body']))
     r.fulfill(json={'sent':True});return
    if action=='message-box':
     rows=sent if actor=='papa' else [m for m in sent if m['sender_kind'] in ('papa','nurse')]
@@ -71,7 +81,17 @@ with sync_playwright() as p:
   assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
   signin('nurse')
   expect(page.locator('#message-peek')).to_contain_text('Fixture message from Papa')
-  page.get_by_role('button',name='Open inbox').click()
+  page.get_by_role('button',name='Confirm received',exact=True).click()
+  expect(page.get_by_text('Confirmed received',exact=True)).to_be_visible()
+  page.get_by_role('button',name='Reply',exact=True).click()
+  page.get_by_label('Your reply',exact=True).fill('Fixture linked reply')
+  page.get_by_role('button',name='Send reply',exact=True).click()
+  expect(page.get_by_text('Reply sent.',exact=True)).to_be_visible()
+
+  expect(page.locator('#message-peek')).to_be_hidden()
+  page.get_by_role('button',name='Messages',exact=True).click()
+  page.get_by_text('Archived (1)',exact=True).click()
+  expect(page.locator('.message-archive')).to_contain_text('Fixture message from Papa')
   page.get_by_label('Message',exact=True).fill('Fixture message from Nurse')
   page.get_by_role('button',name='Send',exact=True).click()
   expect(page.get_by_text('Message sent.',exact=True)).to_be_visible()
@@ -86,6 +106,9 @@ with sync_playwright() as p:
   expect(page.locator('#message-peek')).to_contain_text('Fixture message from Therapist')
   page.get_by_role('button',name='Open inbox').click()
   expect(page.locator('.message-section')).to_contain_text('Fixture message from Nurse')
+  expect(page.locator('.message-section')).to_contain_text('Fixture linked reply')
+  page.get_by_text('Archived (1)',exact=True).click()
+  expect(page.get_by_text('Confirmed received',exact=True)).to_be_visible()
   page.goto(base+'#therapist-message=aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa')
   expect(page.get_by_text('Message link unavailable')).to_be_visible()
   expect(page.get_by_role('button',name='Send',exact=True)).to_have_count(0)

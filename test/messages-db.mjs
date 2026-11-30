@@ -33,6 +33,7 @@ try {
   await db.exec(await readFile(new URL('care-directory.sql',repo),'utf8'));
   await db.exec(await readFile(new URL("care-staff-pin.sql",repo),"utf8"));
   await db.exec(await readFile(new URL("care-messages.sql",repo),"utf8"));
+  await db.exec(await readFile(new URL("care-message-replies.sql",repo),"utf8"));
   await db.exec(await readFile(new URL("test/messages-smoke.sql",repo),"utf8"));
   console.log("PASS: synthetic message isolation, retry, and revocable therapist links");
 } finally { await db.close(); }

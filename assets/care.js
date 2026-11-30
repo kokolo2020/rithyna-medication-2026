@@ -79,7 +79,7 @@ async function api(action,{method="GET",data,token=state.token,date,name,id}={})
 function signout(message="") {
  if(loginParent&&!loginForm.parentNode)loginParent.append(loginForm);
  clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
- state.version++;state.read++;state.messagesEnabled=false;messageRead++;messagesPanel=null;const preview=$("message-peek");if(preview){preview.hidden=true;preview.replaceChildren();}state.token=null;state.member=null;state.staffPinAdmin=false;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.calendarDay="";state.calendarLoading=false;state.teamRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
+ state.version++;state.read++;state.messagesEnabled=false;pendingMessageAcks.clear();lastPreviewKey=null;messageRead++;messagesPanel=null;const preview=$("message-peek");if(preview){preview.hidden=true;preview.replaceChildren();}state.token=null;state.member=null;state.staffPinAdmin=false;state.scheduleAdmin=false;state.amendmentsEnabled=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.progressOrder="scheduled";state.calendarMonth="";state.calendarSelected="";state.calendarRead++;state.calendarDay="";state.calendarLoading=false;state.teamRead++;state.route="today";state.load="idle";state.day="";state.uncertain=new Set();state.confirming=new Set();
  if($("record-dialog").open)$("record-dialog").close();
  $("record-dialog").replaceChildren();$("workspace").replaceChildren();$("password").value="";
  $("login-error").textContent="";$("login-error").hidden=true;
@@ -1131,14 +1131,14 @@ function openRecord(initialSlot){
  }else{setChoices();void loadSlots();schedDate.focus();}
 }
 const messageKind={nurse:"Nurse",pt:"PT",ot:"OT"};
-let messagesPanel=null, messageRead=0;
-function messageForm({parent=false,send,onSent=()=>{}}){
+let messagesPanel=null, messageRead=0, lastPreviewKey=null;
+function messageForm({parent=false,send,onSent=()=>{},formLabel="Message",sendLabel="Send"}){
  const target=el("select","");target.id="message-to";target.required=parent;
- const text=el("textarea","");text.id="message-text";text.rows=2;text.maxLength=500;text.required=true;
+ const text=el("textarea","");text.id=formLabel==="Your reply"?"message-reply-text":"message-text";text.rows=2;text.maxLength=500;text.required=true;
  text.placeholder="Write a short message…";
  const status=el("p","muted message-status");status.setAttribute("role","status");
- const submit=el("button","button primary","Send");submit.type="submit";
- const form=el("form","message-form",parent?label("To nurse","person",target):null,label("Message","note",text),submit,status);
+ const submit=el("button","button primary",sendLabel);submit.type="submit";
+ const form=el("form","message-form",parent?label("To nurse","person",target):null,label(formLabel,"note",text),submit,status);
  let retry=null, locked=false;
  const ready=()=>{submit.disabled=locked||(parent&&!target.value);};
  ready();target.addEventListener("change",ready);
@@ -1163,11 +1163,57 @@ function messageForm({parent=false,send,onSent=()=>{}}){
   target.value=rows.some(x=>x.id===old)?old:"";ready();
  }};
 }
+const pendingMessageAcks=new Set();
+function respondToMessage(msg,kind,id,text){
+ return api("respond-message",{method:"POST",data:{sender:msg.message_sender,message:msg.id,kind,id,text}});
+}
+function replyToPapa(msg){
+ const dialog=$("record-dialog"),v=state.version;
+ if(dialog.open||state.member?.role!=="nurse")return;
+ const title=el("h2","","Reply to Papa");title.id="record-title";
+ const editor=messageForm({formLabel:"Your reply",sendLabel:"Send reply",send:({id,text})=>{
+  if(v!==state.version||!dialog.open||!dialog.contains(title))throw new ApiError(401);
+  return respondToMessage(msg,"reply",id,text);
+ },onSent:()=>{
+  if(v!==state.version||!dialog.open||!dialog.contains(title))return;
+  dialog.close();say("Reply sent.");void loadMessages();
+ }});
+ dialog.replaceChildren(title,el("p","message-quote",msg.body),editor.form,
+  button("Cancel",null,"button",()=>dialog.close()));dialog.showModal();
+ dialog.addEventListener("close",()=>{if(dialog.contains(title))dialog.replaceChildren();},{once:true});
+ editor.form.querySelector("textarea").focus();
+}
 function messageRow(msg, parent){
  const heading=msg.sender_kind==="papa"?(parent?"To "+msg.staff_name:"Papa"):
   (parent?msg.staff_name+" · "+(messageKind[msg.sender_kind]||"Staff"):"You");
- return el("li","message-row",el("div","message-meta",el("strong","",heading),
-   el("small","muted",noteStamp(msg.sent_at))),el("p","message-body",msg.body));
+ const stamp=el("small","muted",noteStamp(msg.sent_at));
+ const received=()=>el("span","message-received",icon("check"),"Confirmed received");
+ const row=el("li","message-row",el("div","message-meta",el("strong","",heading),stamp),
+  msg.in_reply_to?el("p","message-quote",(msg.response_kind==="ack"?"For: ":"Reply to: ")+msg.in_reply_to):null,
+  el("p","message-body",msg.body));
+ if(msg.sender_kind!=="papa")return row;
+ if(msg.replied){if(msg.acknowledged)row.append(received());return row;}
+ if(parent){if(msg.acknowledged)row.append(received());return row;}
+ if(!uuidLink.test(msg.id||"")||!uuidLink.test(msg.message_sender||""))return row;
+ const key=msg.message_sender+"/"+msg.id;
+ const feedback=el("small","muted message-response-status");feedback.setAttribute("role","status");
+ const ack=button("Confirm received","check","button",async()=>{
+  if(pendingMessageAcks.has(key)||state.member?.role!=="nurse")return;
+  const v=state.version;pendingMessageAcks.add(key);ack.disabled=true;feedback.textContent="Confirming…";
+  try{
+   if((await respondToMessage(msg,"ack",crypto.randomUUID(),null))?.sent!==true)throw new ApiError(502);
+   if(v!==state.version)return;
+   ack.replaceWith(received());feedback.textContent="";void loadMessages();
+  }catch(e){
+   if(v!==state.version)return;
+   if(e.status===401){signout("Your session expired. Sign in again.");return;}
+   feedback.textContent="Couldn’t confirm. Tap again to retry.";
+  }finally{if(v===state.version){pendingMessageAcks.delete(key);ack.disabled=false;}}
+ });
+ ack.disabled=pendingMessageAcks.has(key);
+ row.append(el("div","message-response-actions",msg.acknowledged?received():ack,
+  button("Reply","note","button",()=>replyToPapa(msg))),feedback);
+ return row;
 }
 async function loadMessages(){
  const panel=messagesPanel,preview=$("message-peek");
@@ -1178,18 +1224,30 @@ async function loadMessages(){
   const data=await api("message-box");
   if(!active())return;
   const messages=dataShape(data,"messages"),parent=state.scheduleAdmin;
-  const latest=messages.find(m=>parent?m.sender_kind!=="papa":m.sender_kind==="papa");
+  const latest=messages.find(m=>parent?m.sender_kind!=="papa":m.sender_kind==="papa"&&!m.replied);
   if(latest&&state.route==="today"){
+   const previewKey=JSON.stringify(latest);
+   if(lastPreviewKey!==previewKey||preview.hidden||!preview.firstElementChild){
+   lastPreviewKey=previewKey;
    preview.replaceChildren(el("div","section-head",el("strong","",parent?"Latest staff message":"Message from Papa"),
     button("Open inbox","note","button",()=>route("messages"))),el("ul","messages-list",messageRow(latest,parent)));
+   }
    preview.hidden=false;
   }else{preview.replaceChildren();preview.hidden=true;}
   if(panel&&state.route==="messages"&&messagesPanel===panel){
    const nurses=dataShape(data,"nurses");
    const currentKey=JSON.stringify(nurses);
    if(panel.key!==currentKey){panel.key=currentKey;panel.editor.setNurses(nurses);}
-   panel.list.replaceChildren(...messages.map(m=>messageRow(m,parent)));
-   panel.status.textContent=messages.length?"":"No messages yet.";
+   const listKey=JSON.stringify(messages);
+   if(panel.listKey!==listKey){
+    panel.listKey=listKey;
+    const current=messages.filter(m=>!m.replied), archived=messages.filter(m=>m.replied);
+    panel.list.replaceChildren(...current.map(m=>messageRow(m,parent)));
+    panel.archiveList.replaceChildren(...archived.map(m=>messageRow(m,parent)));
+    panel.archiveTitle.textContent="Archived ("+archived.length+")";
+    panel.archive.hidden=!archived.length;
+    panel.status.textContent=current.length?"":"No recent messages.";
+   }else panel.status.textContent=panel.list.childElementCount?"":"No recent messages.";
   }
  }catch(e){
   if(!active())return;
@@ -1207,11 +1265,12 @@ function renderMessages(root){
   catch(e){if(e.status===401&&v===state.version)signout("Your session expired. Sign in again.");throw e;}
  },onSent:()=>void loadMessages()});
  const list=el("ul","messages-list"),status=el("p","muted","Loading messages…");
+ const archiveList=el("ul","messages-list"),archiveTitle=el("summary","","Archived"),archive=el("details","message-archive",archiveTitle,archiveList);archive.hidden=true;
  const section=el("section","card message-section",el("div","section-head",el("h2","",parent?"Message a nurse":"Message Papa"),
   button("Refresh","refresh","button",()=>void loadMessages())),editor.form,
   el("p","muted","In-app only. For urgent care, contact the person directly."),
-  el("h2","","Recent messages"),status,list);
- messagesPanel={section,editor,list,status,key:null};
+  el("h2","","Recent messages"),status,list,archive);
+ messagesPanel={section,editor,list,status,archive,archiveList,archiveTitle,key:null};
  root.replaceChildren(hero("Messages","Private care team"),section);syncClock();void loadMessages();
 }
 function openTherapistLink(person){

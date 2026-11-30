@@ -47,15 +47,28 @@ select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-00000000
 do $$ declare a jsonb:=public.care_message_box(); begin
  if jsonb_array_length(a->'messages')<>1 or a->'messages'->0->>'body'<>'Fixture to Nurse A' or jsonb_array_length(a->'nurses')<>0 then raise exception 'Nurse isolation failed';end if;
  if not public.care_message_send('00000000-0000-0000-0000-000000000042','Reply from nurse',null) then raise exception 'Nurse send failed';end if;
+
+ if not public.care_message_respond('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000041',gen_random_uuid(),'ack',null) then raise exception 'Receipt failed';end if;
+ if not public.care_message_respond('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000041',gen_random_uuid(),'ack',null) then raise exception 'Repeated receipt failed';end if;
+ if not public.care_message_respond('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000041','00000000-0000-0000-0000-000000000090','reply','Fixture linked reply') then raise exception 'Reply failed';end if;
+ if not public.care_message_respond('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000041','00000000-0000-0000-0000-000000000090','reply','Fixture linked reply') then raise exception 'Repeated reply failed';end if;
  if public.care_message_send(gen_random_uuid(),'Misrouted nurse message','00000000-0000-0000-0000-000000000004') then raise exception 'Nurse could select recipient';end if;
  begin perform public.care_therapist_manage_link('00000000-0000-0000-0000-000000000023',false);raise exception 'Nurse created link';exception when insufficient_privilege then null;end;
 end $$;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000004","app_metadata":{"icare_live_staff":true,"icare_staff_owner":"00000000-0000-0000-0000-000000000001"}}',true);
-do $$ begin if jsonb_array_length(public.care_message_box()->'messages')<>0 then raise exception 'Other nurse saw inbox';end if;end $$;
+do $$ begin if jsonb_array_length(public.care_message_box()->'messages')<>0 then raise exception 'Other nurse saw inbox';end if;
+ if public.care_message_respond('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000041',gen_random_uuid(),'ack',null) then raise exception 'Other nurse confirmed message';end if;
+ if public.care_message_respond('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000041',gen_random_uuid(),'reply','Wrong nurse') then raise exception 'Other nurse replied';end if;
+end $$;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000002","app_metadata":{"icare_schedule_admin":true}}',true);
 do $$ begin if jsonb_array_length(public.care_message_box()->'messages')<>0 then raise exception 'Other team got messages';end if;end $$;
 select set_config('request.jwt.claims','{"sub":"00000000-0000-0000-0000-000000000001","app_metadata":{"icare_schedule_admin":true}}',true);
-do $$ begin if jsonb_array_length(public.care_message_box()->'messages')<>9 then raise exception 'Parent cannot see all messages';end if;end $$;
+do $$ declare a jsonb:=public.care_message_box()->'messages'; begin
+ if jsonb_array_length(a)<>11 then raise exception 'Parent cannot see all messages';end if;
+ if not exists(select from jsonb_array_elements(a) e where e->>'sender_kind'='papa' and e->>'acknowledged'='true' and e->>'replied'='true') then raise exception 'Receipt missing for Papa';end if;
+ if not exists(select from jsonb_array_elements(a) e where e->>'response_kind'='reply' and e->>'in_reply_to'='Fixture to Nurse A') then raise exception 'Reply context missing';end if;
+ begin perform public.care_message_respond(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'ack',null);raise exception 'Papa could acknowledge as nurse';exception when insufficient_privilege then null;end;
+end $$;
 select public.care_therapist_manage_link('00000000-0000-0000-0000-000000000023',false);
 update public.care_directory set archived=true where id='00000000-0000-0000-0000-000000000024';
 update public.care_directory set archived=false where id='00000000-0000-0000-0000-000000000024';

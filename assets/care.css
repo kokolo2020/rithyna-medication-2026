@@ -265,3 +265,12 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 }
 @media(max-width:460px){.seasonal-overlay svg:nth-child(n+7){display:none}}
 @media(prefers-reduced-motion:reduce){.seasonal-overlay{display:none}}
+
+.message-response-actions{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin-top:8px}
+.message-response-actions .button{min-height:44px}
+.message-received{display:inline-flex;gap:.4rem;align-items:center;color:#225647;background:#e7f3ee;font-size:.84rem;font-weight:700;line-height:1.25;border-radius:9px;padding:7px 9px}
+.message-received .icon{width:16px;height:16px}
+.message-quote{border-inline-start:3px solid var(--season-border,#c5b5db);overflow-wrap:anywhere;white-space:pre-wrap;padding-inline-start:.65rem;font-size:.88rem;color:var(--muted);margin:.4rem 0}
+.message-response-status:empty{display:none}
+.message-archive{margin-top:15px;border-top:1px solid var(--season-border,#d8cfe4);padding-top:9px}
+.message-archive summary{cursor:pointer;min-height:44px;padding:9px 0;font-weight:700}
