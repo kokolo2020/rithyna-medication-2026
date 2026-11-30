@@ -25,7 +25,7 @@ with sync_playwright() as p:
   page.route('**/.netlify/functions/care-api?*',route)
   url=f'http://127.0.0.1:{httpd.server_port}/'
   page.goto(url);expect(page.locator('#email')).to_be_visible();expect(page.get_by_role('combobox',name='Nurse name')).to_have_count(0)
-  page.goto(url+'#nurse-list='+code);page.reload()
+  page.goto(url+'#nurse-list='+code)
   expect(page.get_by_role('option',name='Sample Nurse')).to_have_count(1)
   expect(page.locator('#email')).not_to_be_visible()
   page.get_by_role('combobox',name='Nurse name').select_option('sample nurse')

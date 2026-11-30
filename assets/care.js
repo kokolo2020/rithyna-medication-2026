@@ -690,21 +690,24 @@ async function openStaffLink(){
   catch{field.focus();field.select();msg.textContent="Select and copy the link above.";}
  });
  copy.disabled=true;
+ const open=el("a","button","Open nurse sign-in");open.hidden=true;
+ open.target="_blank";open.rel="noopener noreferrer";
  const rotate=button("Replace link","refresh","button",()=>{
   if(rotate.dataset.confirm!=="1"){rotate.dataset.confirm="1";msg.textContent="Replace again to turn off the old link.";return;}
   void get(true);
  });
  rotate.disabled=true;
  const panel=el("div","note-gallery-panel",title,el("p","muted","Share only with your nurses. The link lists nurses who have a PIN, but never signs anyone in."),
-  label("Nurse link","person",field),msg,el("div","actions",copy,rotate,button("Close",null,"button",()=>dialog.close())));
+  label("Nurse link","person",field),msg,el("div","actions",copy,open,rotate,button("Close",null,"button",()=>dialog.close())));
  dialog.replaceChildren(panel);dialog.showModal();
  async function get(rotateLink){
-  copy.disabled=rotate.disabled=true;
+  copy.disabled=rotate.disabled=true;open.hidden=true;
   try{
    const data=await api("make-staff-picker",{method:"POST",data:{rotate:rotateLink}});
    if(v!==state.version||!dialog.contains(panel))return;
    if(!/^[0-9a-f-]{36}$/i.test(data.code||""))throw new ApiError(502);
-   field.value=location.origin+"/#nurse-list="+data.code;
+   field.value=location.origin+"/?staff=1#nurse-list="+data.code;
+   open.href=field.value;open.hidden=false;
    msg.textContent=rotateLink?"New link ready. The old name picker no longer works.":"Copy this link to share it.";
    copy.disabled=rotate.disabled=false;rotate.dataset.confirm="";
   }catch(e){
@@ -1086,7 +1089,11 @@ function openRecord(initialSlot){
  }else{setChoices();void loadSlots();schedDate.focus();}
 }
 const loginForm=$("login-form"),loginParent=loginForm.parentNode;
-const staffLinkCode=typeof location!=="undefined"&&/^#nurse-list=([0-9a-f-]{36})$/i.exec(location.hash)?.[1];
+const readStaffLink=hash=>/^#nurse-list=([0-9a-f-]{36})$/i.exec(hash)?.[1];
+const staffLinkCode=typeof location==="undefined"?undefined:readStaffLink(location.hash);
+if(typeof location!=="undefined")window.addEventListener("hashchange",()=>{
+ if(readStaffLink(location.hash)!==staffLinkCode)location.reload();
+});
 async function loadStaffPicker(){
  if(!staffLinkCode||!$("staff-role"))return;
  const role=$("staff-role"),picker=$("staff-name-picker"),typed=$("email"),info=$("staff-picker-info");
