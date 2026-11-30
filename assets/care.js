@@ -2,7 +2,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const state = {
-  token:null, member:null, scheduleAdmin:false, rosterEnabled:false, rosterRead:0, members:[], slots:[], rows:[], route:"today",
+  token:null, member:null, scheduleAdmin:false, rosterEnabled:false, rosterRead:0, members:[], slots:[], rows:[], historyOpenDays:null, route:"today",
   load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteMedName:"", noteMedAmount:"", noteMedOpen:false, noteWhen:null, noteRetry:null, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
 };
 const tz = "Asia/Bangkok";
@@ -59,7 +59,7 @@ async function api(action,{method="GET",data,token=state.token,date}={}) {
 }
 function signout(message="") {
  clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
- state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.members=[];state.slots=[];state.rows=[];state.route="today";state.load="idle";state.day="";state.rosterEnabled=false;state.rosterRead++;state.uncertain=new Set();state.confirming=new Set();
+ state.version++;state.read++;state.token=null;state.member=null;state.scheduleAdmin=false;state.members=[];state.slots=[];state.rows=[];state.historyOpenDays=null;state.route="today";state.load="idle";state.day="";state.rosterEnabled=false;state.rosterRead++;state.uncertain=new Set();state.confirming=new Set();
  if($("record-dialog").open)$("record-dialog").close();
  $("record-dialog").replaceChildren();$("workspace").replaceChildren();$("password").value="";
  $("login-error").textContent="";$("login-error").hidden=true;
@@ -246,15 +246,9 @@ function render(){
   root.append(collection);
  } else {
   if(!state.rows.length){root.append(empty("No medication records yet","Confirmed entries will appear here.","history"));syncClock();return;}
-  const list=el("div","entries");
-  for(const e of state.rows){
-   const actualDate=val(e.actualDate,e.scheduledDate);
-   const body=el("div","",el("h3","",val(e.slotLabel,"Scheduled dose")),el("time","",showDate(actualDate)+" · "+(hm(e.actualTime)||"Time unavailable")),
-     el("p","meta","Scheduled: "+showDate(e.scheduledDate)+(hm(e.scheduledTime)?" · "+hm(e.scheduledTime):"")),medList(e.items),
-     el("p","meta","Given by "+val(e.givenBy,"Unknown")+" · Logged by "+val(e.loggedBy,"Unknown")),e.note?el("p","entry-note",val(e.note)):null);
-   list.append(el("article","card entry",tile("history"),body,status(true,"Given")));
-  }root.append(list);
+  root.append(groupedHistory(state.rows));
  }
+
  syncClock();
 }
 
@@ -357,6 +351,45 @@ async function loadRoster(start=now().day.slice(0,7)+"-01"){
   if(e.status===401){signout("Your session expired. Sign in again.");return;}
   feed.replaceChildren(empty("Roster unavailable","Refresh to try again. No shift or reminder has been confirmed.","calendar"));
  }
+}
+
+// Use the saved Bangkok administration date and time, not the scheduled
+// date or the timestamp when the record was saved.
+function groupedHistory(rows){
+ const groups=new Map();
+ for(const e of rows){
+  const raw=val(e.actualDate);
+  const parsed=/^\d{4}-\d{2}-\d{2}$/.test(raw)?new Date(raw+"T00:00:00Z"):null;
+  const day=parsed&&Number.isFinite(parsed.valueOf())&&parsed.toISOString().slice(0,10)===raw?raw:"";
+  if(!groups.has(day))groups.set(day,[]);
+  groups.get(day).push(e);
+ }
+ const days=[...groups.keys()].sort((a,b)=>b.localeCompare(a));
+ if(!state.historyOpenDays)state.historyOpenDays=new Set(days.slice(0,1));
+ const wrapper=el("div","history-days");
+ for(const day of days){
+  const group=groups.get(day);
+  const entryTime=e=>hm(e.actualTime)||"99:99";
+  group.sort((a,b)=>entryTime(a).localeCompare(entryTime(b))||val(a.id).localeCompare(val(b.id)));
+  const section=el("details","card history-day");
+  section.open=state.historyOpenDays.has(day);
+  section.addEventListener("toggle",()=>{
+   if(section.isConnected===false||!state.historyOpenDays)return;
+   if(section.open)state.historyOpenDays.add(day);else state.historyOpenDays.delete(day);
+  });
+  const heading=el("summary","history-day-summary",
+   el("span","history-day-date",day?showDate(day):"Administration date unavailable"),
+   el("span","history-day-count",group.length+(group.length===1?" entry":" entries")));
+  const list=el("div","entries history-entry-list");
+  for(const e of group){
+   const body=el("div","",el("h3","",val(e.slotLabel,"Scheduled dose")),el("time","",hm(e.actualTime)||"Time unavailable"),
+     el("p","meta","Scheduled: "+showDate(e.scheduledDate)+(hm(e.scheduledTime)?" · "+hm(e.scheduledTime):"")),medList(e.items),
+     el("p","meta","Given by "+val(e.givenBy,"Unknown")+" · Logged by "+val(e.loggedBy,"Unknown")),e.note?el("p","entry-note",val(e.note)):null);
+   list.append(el("article","card entry",tile("history"),body,status(true,"Given")));
+  }
+  section.append(heading,list);wrapper.append(section);
+ }
+ return wrapper;
 }
 
 const noteDateFmt=new Intl.DateTimeFormat("en-GB",{timeZone:tz,dateStyle:"medium",timeStyle:"short"});
