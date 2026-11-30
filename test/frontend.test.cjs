@@ -108,13 +108,13 @@ async function run(role,quick="",roster=false){
  }
  if(role==="papa"){
   const count=calls.length;
-  findText(root.workspace,"Manage schedule").emit("click");
+  findText(root.workspace,"Manage schedule").emit("click");await tick();
   findText(dialog,"Add medication time").emit("click");
   assert(dialog.open);
   findText(dialog,"Open Care Notes instead").emit("click");await tick();
   assert(!dialog.open);
   assert.match(root.workspace.textContent,/Care Notes/);
-  assert.deepEqual(calls.slice(count).map(x=>x.a),["notes"]);
+  assert.deepEqual(calls.slice(count).map(x=>x.a),["schedule","notes"]);
   routes[0].emit("click");
  }
  if(quick){
@@ -143,7 +143,7 @@ async function run(role,quick="",roster=false){
     }else assert.match(root.workspace.textContent,/No doses left to record today/);
     assert.match(root.notice.textContent,/Given record saved/);
     if(role==="papa"){
-     findText(root.workspace,"Manage schedule").emit("click");
+     findText(root.workspace,"Manage schedule").emit("click");await tick();
      assert.match(dialog.textContent,/Morning care/);dialog.close();
     }else assert.equal(findText(root.workspace,"Manage schedule"),undefined);
     findText(root.workspace,"View today’s progress").emit("click");await tick();

@@ -573,18 +573,37 @@ function renderNotes(root){
  syncClock();
 }
 
-function showScheduleSettings(){
+async function showScheduleSettings(){
  const dialog=$("record-dialog");
  if(!state.scheduleAdmin||state.load!=="ready"||dialog.open)return;
+ const today=now().day,v=state.version;
+ const tomorrow=new Date(Date.parse(today+"T00:00:00Z")+86400000).toISOString().slice(0,10);
  const title=el("h2","","Manage schedule");title.id="record-title";
- const wrapper=el("div","",title,el("p","muted","Changes here affect the schedule, not confirmed records."));
- for(const s of [...state.slots].sort((a,b)=>hm(a.time).localeCompare(hm(b.time)))){
-  const row=label=>{dialog.close();manageSlot(s,label==="Remove");};
-  wrapper.append(el("div","card schedule-item",el("strong","",hm(s.time)+" · "+s.label),
-   button("Edit","note","button",()=>row("Edit")),button("Remove",null,"button",()=>row("Remove"))));
+ const list=el("div","schedule-items");
+ const close=button("Close",null,"button",()=>dialog.close());
+ const footer=el("div","actions",button("Add medication time","plus","button primary",()=>{dialog.close();manageSlot();}),close);
+ const wrapper=el("div","",title,
+  el("p","muted","Showing the schedule for "+showDate(tomorrow)+" (Bangkok). Edit or remove applies from that day. Today and past records stay unchanged."),
+  list,footer);
+ list.append(el("p","muted","Loading schedule…"));
+ dialog.oncancel=null;dialog.replaceChildren(wrapper);dialog.showModal();
+ try{
+  const result=await api("schedule",{date:tomorrow});
+  if(v!==state.version||!dialog.open||wrapper.isConnected===false||wrapper.parentNode&&wrapper.parentNode!==dialog)return;
+  if(result.date!==tomorrow)throw new ApiError(502);
+  const future=dataShape(result,"slots");
+  list.replaceChildren();
+  if(!future.length)list.append(el("p","muted","No medications scheduled for tomorrow."));
+  for(const slot of [...future].sort((a,b)=>hm(a.time).localeCompare(hm(b.time)))){
+   const open=remove=>{dialog.close();manageSlot(slot,remove);};
+   list.append(el("div","card schedule-item",el("strong","",hm(slot.time)+" · "+slot.label),
+    button("Edit","note","button",()=>open(false)),button("Remove",null,"button",()=>open(true))));
+  }
+ }catch(e){
+  if(v!==state.version||!dialog.open||wrapper.isConnected===false)return;
+  if(e.status===401){signout("Your session expired. Sign in again.");return;}
+  list.replaceChildren(el("p","error","Couldn’t load tomorrow’s schedule. Close and reopen Manage schedule to try again."));
  }
- wrapper.append(el("div","actions",button("Add medication time","plus","button primary",()=>{dialog.close();manageSlot();}),
-  button("Close",null,"button",()=>dialog.close())));dialog.oncancel=null;dialog.replaceChildren(wrapper);dialog.showModal();
 }
 
 function manageSlot(existing,remove=false){
@@ -592,13 +611,13 @@ function manageSlot(existing,remove=false){
  const dialog=$("record-dialog"),version=state.version;
  const title=el("h2","",remove?"Remove medication time":existing?"Edit medication time":"Add medication time");title.id="record-title";
  const form=el("form"),list=el("div","schedule-items"),feedback=el("p","error");
- feedback.setAttribute("role","alert");
+ feedback.setAttribute("role","alert");feedback.hidden=true;
  const time=input("time","setup-time",hm(existing?.time)), name=input("text","setup-label",existing?.label||"");
  time.required=true;name.required=true;name.maxLength=120;
  const pairs=[];
  function addItem(item={}){
   if(pairs.length>=24)return;
-  const row=el("div","card schedule-item"),n=input("text",""),a=input("text","");
+  const row=el("div","card schedule-item schedule-edit-row"),n=input("text",""),a=el("textarea");a.rows=2;
   n.value=item.name||"";a.value=item.amount||"";n.required=true;a.required=true;n.maxLength=a.maxLength=120;
   n.setAttribute("aria-label","Medication name");a.setAttribute("aria-label","Amount exactly as prescribed");
   n.placeholder="Medication name";a.placeholder="Amount exactly as prescribed";
@@ -621,7 +640,7 @@ function manageSlot(existing,remove=false){
  dialog.oncancel=e=>{if(busy)e.preventDefault();};
  form.addEventListener("submit",async e=>{
   e.preventDefault();if(busy||state.load!=="ready"||!state.scheduleAdmin||version!==state.version)return;
-  if(!remove&&!pairs.length){feedback.textContent="Add at least one medication.";return;}
+  if(!remove&&!pairs.length){feedback.textContent="Add at least one medication.";feedback.hidden=false;return;}
   busy=true;save.disabled=true;cancel.disabled=true;
   try{
    const result=await api("manage",{method:"POST",data:{id:existing?.id,change:remove?"remove":existing?"edit":"add",time:time.value,label:name.value,items:pairs.map(({n,a})=>({name:n.value,amount:a.value}))}});
@@ -630,7 +649,12 @@ function manageSlot(existing,remove=false){
   }catch(ex){
    if(version!==state.version)return;
    if(ex.status===401){signout("Your session expired. Sign in again.");return;}
-   feedback.textContent=ex.status===409?"That time already exists or was changed. Close this form, refresh, and review.":"The change was not confirmed. Close this form and refresh before trying again.";
+   feedback.hidden=false;
+   feedback.textContent=ex.status===400?"Check the time, label, and each medication name and amount.":
+    ex.status===409?"That time already exists or was changed. Reopen Manage schedule to load the latest schedule.":
+    ex.status===403?"This account can’t edit the medication schedule.":
+    "The save could not be verified. Reopen Manage schedule and check tomorrow’s entries before trying again.";
+   if(ex.status===400)save.disabled=false;
   }finally{busy=false;if(dialog.open){cancel.disabled=false;}}
  });
 }
