@@ -3,7 +3,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
-  ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["message-box","GET"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
+  ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
@@ -14,6 +14,14 @@ const bangkokDay = (instant) => {
 };
 const MIME = "application/json; charset=utf-8";
 const MAX_BODY = 8192;
+const MAX_MESSAGE_PHOTO = 128000;
+function validMessageJpeg(value) {
+  if (typeof value !== "string" || value.length < 20 || value.length > MAX_MESSAGE_PHOTO ||
+      value.length % 4 !== 0 || !/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(value)) return false;
+  const bytes = Buffer.from(value,"base64");
+  return bytes.toString("base64") === value && bytes[0] === 255 && bytes[1] === 216 &&
+    bytes[bytes.length-2] === 255 && bytes[bytes.length-1] === 217;
+}
 
 const respond = (status, body, headers = {}) => new Response(JSON.stringify(body), {
   status,
@@ -211,17 +219,25 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         ...(staffEnabled&&lookup.scheduleAdmin?{staffPinAdmin:true}:{}),
         ...(liveOwner&&(lookup.scheduleAdmin||(staffEnabled&&actor.role==="nurse"))?{appointmentsEnabled:true}:{}),
         ...(staffEnabled&&liveOwner&&(lookup.scheduleAdmin||actor.role==="nurse")?{messagesEnabled:true}:{})});
-      if(["message-box","send-message","respond-message","dismiss-message","therapist-link"].includes(action)){
+      if(["message-box","message-photo","send-message","respond-message","dismiss-message","therapist-link"].includes(action)){
         if(!staffEnabled||!liveOwner||(!lookup.scheduleAdmin&&actor.role!=="nurse"))return forbidden();
         let endpoint,body;
-        if(action==="message-box"){endpoint="care_message_box";body={};}
-        if(action==="send-message"){
+        if(action==="message-box"){endpoint="care_message_box_with_photos";body={};}
+        if(action==="message-photo"){
           const b=await readBody(request);
-          const recipient=b?.recipient??null;
-          if(typeof b?.id!=="string"||!UUID.test(b.id)||typeof b.text!=="string"||!b.text.trim()||b.text.trim().length>500||
+          if(!b||![b.sender,b.id].every(x=>typeof x==="string"&&UUID.test(x)))return bodyInvalid("Select a photo.");
+          endpoint="care_message_photo";body={p_sender:b.sender,p_id:b.id};
+        }
+        if(action==="send-message"){
+          const b=await readBody(request,lookup.scheduleAdmin?MAX_MESSAGE_PHOTO+MAX_BODY:MAX_BODY);
+          const recipient=b?.recipient??null, jpeg=b?.photo??null;
+          if(jpeg!==null&&(!lookup.scheduleAdmin||actor.role!=="papa"))return forbidden();
+          if(jpeg!==null&&!validMessageJpeg(jpeg))return bodyInvalid("Choose a readable photo.");
+          if(typeof b?.id!=="string"||!UUID.test(b.id)||typeof b.text!=="string"||(!b.text.trim()&&jpeg===null)||b.text.trim().length>500||
            (lookup.scheduleAdmin?(typeof recipient!=="string"||!UUID.test(recipient)):recipient!==null))
             return bodyInvalid("Check the recipient and message.");
-          endpoint="care_message_send";body={p_id:b.id,p_body:b.text.trim(),p_recipient:recipient};
+          endpoint=jpeg===null?"care_message_send":"care_send_message_photo";
+          body={p_id:b.id,p_body:b.text.trim()||"Photo attached.",p_recipient:recipient,...(jpeg===null?{}:{p_jpeg:jpeg})};
         }
         if(action==="respond-message"){
           if(actor.role!=="nurse")return forbidden();
@@ -249,6 +265,9 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         if(!result.ok)return unavailable();
         if(action==="message-box"&&Array.isArray(result.data?.messages)&&Array.isArray(result.data?.nurses))
           return respond(200,{messages:result.data.messages,nurses:lookup.scheduleAdmin?result.data.nurses:[]});
+        if(action==="message-photo")
+          return result.data===null?fail(404,"This photo isn’t available.","message_photo_unavailable"):
+            validMessageJpeg(result.data)?respond(200,{photo:result.data}):unavailable();
         if(action==="send-message"||action==="respond-message")
           return result.data===true?respond(200,{sent:true}):fail(409,"The message wasn’t accepted. Refresh and check the recipient.","message_conflict");
         if(action==="dismiss-message")

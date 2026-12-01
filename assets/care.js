@@ -1313,27 +1313,50 @@ const messageKind={nurse:"Nurse",pt:"PT",ot:"OT"};
 let messagesPanel=null, messageRead=0, lastPreviewKey=null;
 function messageForm({parent=false,send,onSent=()=>{},formLabel="Message",sendLabel="Send"}){
  const target=el("select","");target.id="message-to";target.required=parent;
- const text=el("textarea","");text.id=formLabel==="Your reply"?"message-reply-text":"message-text";text.rows=2;text.maxLength=500;text.required=true;
+ const text=el("textarea","");text.id=formLabel==="Your reply"?"message-reply-text":"message-text";text.rows=2;text.maxLength=500;text.required=!parent;
  text.placeholder="Write a short message…";
  const status=el("p","muted message-status");status.setAttribute("role","status");
  const submit=el("button","button primary",sendLabel);submit.type="submit";
- const form=el("form","message-form",parent?label("To nurse","person",target):null,label(formLabel,"note",text),submit,status);
- let retry=null, locked=false;
- const ready=()=>{submit.disabled=locked||(parent&&!target.value);};
+ const file=parent?input("file","message-photo"):null;
+ if(file)file.accept="image/jpeg,image/png,image/webp";
+ const photoPreview=el("div","message-photo-preview");photoPreview.hidden=true;
+ const form=el("form","message-form",parent?label("To nurse","person",target):null,label(formLabel,"note",text),
+  file?label("Attach a photo (optional)","camera",file):null,file?photoPreview:null,submit,status);
+ let retry=null, locked=false, jpeg=null, choosing=false;
+ const ready=()=>{submit.disabled=locked||choosing||(parent&&!target.value);};
+ const clear=()=>{jpeg=null;if(file)file.value="";photoPreview.replaceChildren();photoPreview.hidden=true;};
+ if(file)file.addEventListener("change",async()=>{
+  const selected=file.files[0];clear();status.textContent="";
+  if(!selected)return;
+  const v=state.version;choosing=true;file.disabled=true;ready();status.textContent="Preparing photo…";
+  try{
+   const encoded=await careJpeg(selected,false);
+   if(v!==state.version||!form.isConnected)return;
+   jpeg=encoded;
+   const image=el("img","message-photo-image");image.alt="Photo to attach";image.src="data:image/jpeg;base64,"+jpeg;
+   photoPreview.replaceChildren(image,button("Remove photo","trash","button",()=>{if(!locked){clear();status.textContent="";}}));
+   photoPreview.hidden=false;status.textContent="";
+  }catch(e){if(v===state.version&&form.isConnected)status.textContent=e.message||"Couldn’t open that photo.";}
+  finally{choosing=false;file.disabled=locked;ready();}
+ });
  ready();target.addEventListener("change",ready);
  form.addEventListener("submit",async e=>{
   e.preventDefault();
   const body=text.value.trim(),recipient=parent?target.value:null;
-  if(locked||!body||(parent&&!recipient))return;
-  if(!retry||retry.text!==body||retry.recipient!==recipient)retry={id:crypto.randomUUID(),text:body,recipient};
-  locked=true;ready();text.disabled=true;target.disabled=true;status.textContent="Sending…";
+  if(locked||choosing||(!body&&!jpeg)||(parent&&!recipient)){
+   if(parent&&!body&&!jpeg&&!choosing)status.textContent="Write a message or attach a photo.";
+   return;
+  }
+  if(!retry||retry.text!==body||retry.recipient!==recipient||(retry.photo??null)!==jpeg)
+   retry={id:crypto.randomUUID(),text:body,recipient,...(jpeg?{photo:jpeg}:{})};
+  locked=true;ready();text.disabled=true;target.disabled=true;if(file)file.disabled=true;status.textContent="Sending…";
   try{
    const r=await send(retry);
    if(!r?.sent)throw new ApiError(502);
-   text.value="";retry=null;status.textContent="Message sent.";onSent();
+   text.value="";clear();retry=null;status.textContent="Message sent.";onSent();
   }catch(e){
    status.textContent=e.code==="therapist_link_invalid"?"This link is no longer active. Ask Papa for a new one.":e.status===429?"Wait a minute, then try again.":e.status===409?"Message not accepted. Refresh and check the recipient.":"Couldn’t verify delivery. Try again with the same message.";
-  }finally{locked=false;text.disabled=false;target.disabled=false;ready();}
+  }finally{locked=false;text.disabled=false;target.disabled=false;if(file)file.disabled=false;ready();}
  });
  return {form,ready,setNurses(rows){
   const old=target.value;const first=el("option","",rows.length?"Select a nurse":"No nurse has an active PIN");
@@ -1386,6 +1409,27 @@ function confirmMessageDismissal(msg){
  dialog.replaceChildren(heading,el("p","","It will disappear from your inbox. The other person will keep their copy."),
   status,el("div","actions",cancel,remove));dialog.showModal();cancel.focus();
 }
+function messagePhoto(msg){
+ if(msg.has_photo!==true||msg.sender_kind!=="papa"||!uuidLink.test(msg.id||"")||!uuidLink.test(msg.message_sender||""))return null;
+ const holder=el("div","message-photo-view"), status=el("small","muted");status.setAttribute("role","status");
+ const picture=el("div","message-photo-preview");picture.hidden=true;
+ const toggle=button("View photo","camera","button",async()=>{
+  if(!picture.hidden){picture.replaceChildren();picture.hidden=true;toggle.textContent="View photo";toggle.setAttribute("aria-expanded","false");return;}
+  const v=state.version;toggle.disabled=true;status.textContent="Loading photo…";
+  try{
+   const r=await api("message-photo",{method:"POST",data:{id:msg.id,sender:msg.message_sender}});
+   if(v!==state.version||!holder.isConnected)return;
+   if(typeof r.photo!=="string"||r.photo.length>128000||!/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(r.photo))throw new ApiError(502);
+   const img=el("img","message-photo-image");img.alt="Photo attached by Papa";img.src="data:image/jpeg;base64,"+r.photo;
+   picture.replaceChildren(img);picture.hidden=false;toggle.textContent="Hide photo";toggle.setAttribute("aria-expanded","true");status.textContent="";
+  }catch(e){
+   if(v!==state.version||!holder.isConnected)return;
+   if(e.status===401){signout("Your session expired. Sign in again.");return;}
+   status.textContent=e.status===404?"This photo is no longer available.":"Couldn’t load the photo. Try again.";
+  }finally{toggle.disabled=false;}
+ });
+ toggle.setAttribute("aria-expanded","false");holder.append(toggle,status,picture);return holder;
+}
 function messageRow(msg, parent){
  const heading=msg.sender_kind==="papa"?(parent?"To "+msg.staff_name:"Papa"):
   (parent?msg.staff_name+" · "+(messageKind[msg.sender_kind]||"Staff"):"You");
@@ -1397,7 +1441,7 @@ function messageRow(msg, parent){
  const received=()=>el("span","message-received",icon("check"),"Confirmed received");
  const row=el("li","message-row",el("div","message-meta",el("strong","",heading),el("div","message-row-tools",stamp,remove)),
   msg.in_reply_to?el("p","message-quote",(msg.response_kind==="ack"?"For: ":"Reply to: ")+msg.in_reply_to):null,
-  el("p","message-body",msg.body));
+  el("p","message-body",msg.body),messagePhoto(msg));
  if(msg.sender_kind!=="papa")return row;
  if(msg.replied){if(msg.acknowledged)row.append(received());return row;}
  if(parent){if(msg.acknowledged)row.append(received());return row;}
