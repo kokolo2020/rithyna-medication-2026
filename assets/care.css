@@ -341,3 +341,7 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .message-photo-image{display:block;width:auto;max-width:100%;max-height:24rem;object-fit:contain;border-radius:.8rem}
 .message-photo-view{display:grid;justify-items:start;gap:.45rem;min-width:0}
 #message-photo{width:100%;min-width:0}
+.appointment-group{margin-block:1.15rem}
+.appointment-group>h3{margin:0 0 .45rem;font-size:.95rem}
+.appointment-complete{display:flex;align-items:center;gap:.35rem;color:var(--accent);font-size:.85rem;font-weight:650}
+.appointment-complete svg{width:1rem;height:1rem}

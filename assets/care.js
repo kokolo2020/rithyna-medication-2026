@@ -557,13 +557,43 @@ async function loadNurseCartoon(){
 function appointmentWhen(a){
  return showDate(a.day)+" · "+(hm(a.starts)?hm(a.starts)+(hm(a.ends)?"–"+hm(a.ends):""):"Time not set");
 }
+function appointmentDue(a,instant=clockAnchor?clockAnchor.server+Math.max(0,performance.now()-clockAnchor.received):Date.now()){
+ const cutoff=hm(a.ends)||hm(a.starts);
+ return !a.completedAt&&!!hm(a.starts)&&!!cutoff&&Date.parse(a.day+"T"+cutoff+":00+07:00")<=instant;
+}
+function appointmentCompletion(a){
+ return "Done"+(a.completedBy?" · "+a.completedBy:"");
+}
+function upcomingAppointment(){
+ return state.appointments.find(a=>!a.completedAt&&!appointmentDue(a));
+}
+async function markAppointmentDone(a,control){
+ if(control.disabled||!appointmentDue(a))return;
+ const v=state.version;
+ control.disabled=true;
+ try{
+  const out=await api("complete-appointment",{method:"POST",data:{id:a.id,revision:a.revision}});
+  if(v!==state.version)return;
+  if(out.done!==true)throw new ApiError(502);
+  say("Appointment marked Done.");
+  await loadAppointments();
+ }catch(error){
+  if(v!==state.version)return;
+  if(error.status===401){signout("Your session expired. Sign in again.");return;}
+  say(error.code==="appointment_not_due"?"Done is available once the scheduled time has passed.":"Couldn’t verify the change. Refresh before trying again.");
+  if(error.status===409)void loadAppointments();
+ }finally{control.disabled=false;}
+}
 function renderAppointmentPeek(){
  const target=$("workspace").querySelector(".appointment-peek");
  if(!target)return;
- const a=state.appointmentStatus==="ready"?state.appointments[0]:null;
- const detail=a?appointmentWhen(a)+" · "+a.label:
+ const a=state.appointmentStatus==="ready"?upcomingAppointment():null;
+ const due=state.appointmentStatus==="ready"?state.appointments.filter(a=>appointmentDue(a)).length:0;
+ const detail=due?due+(due===1?" appointment to mark Done":" appointments to mark Done"):a?appointmentWhen(a)+" · "+a.label:
   state.appointmentStatus==="ready"?"Nothing upcoming is listed":
   state.appointmentStatus==="error"?"Open to try again":"Checking the calendar…";
+ if(target.dataset.appointmentDetail===detail&&target.firstChild)return;
+ target.dataset.appointmentDetail=detail;
  const b=button("",null,"appointment-shortcut",()=>route("appointments"));
  b.append(icon("calendar"),el("span","",el("strong","","Upcoming appointments"),el("small","",detail)),el("span","appointment-arrow","›"));
  b.lastChild.setAttribute("aria-hidden","true");target.replaceChildren(b);
@@ -591,7 +621,7 @@ function renderAppointments(root){
  const actions=el("div","hero-inline",button("Refresh","refresh","button",()=>void loadAppointments()));
  if(state.appointmentStatus==="ready")actions.prepend(button("Add appointment","plus","button primary",()=>appointmentEditor()));
  if(state.scheduleAdmin)actions.append(button("Back to calendar","calendar","button",()=>route("calendar")));
- const title=el("div","section-head",el("h2","","Upcoming appointments"),actions);
+ const title=el("div","section-head",el("h2","","Today & upcoming"),actions);
  root.replaceChildren(hero("Appointments","Dates and times are in Bangkok time",true),title);
  if(state.appointmentStatus!=="ready"){
   root.append(state.appointmentStatus==="error"?empty("Appointments couldn’t load","Tap Refresh to try again.","calendar"):
@@ -599,15 +629,27 @@ function renderAppointments(root){
  }else if(!state.appointments.length){
   root.append(empty("No upcoming appointments listed","New appointments will appear here.","calendar"));
  }else{
-  const list=el("ul","appointment-list");
-  for(const a of state.appointments){
-   const type=planTypes[a.kind]||"Appointment";
-   const controls=a.editable===true?el("div","appointment-actions",
-    button("Edit","pencil","button",()=>appointmentEditor(a)),button("Delete","trash","button",()=>appointmentEditor(a,true))):null;
-   const chip=el("span","appointment-type",type);chip.dataset.kind=a.kind;
-   list.append(el("li","card appointment-row",el("div","",chip,el("h3","",a.label),el("p","muted",appointmentWhen(a))),controls));
+  const groups=[["Ready to mark Done",state.appointments.filter(a=>appointmentDue(a))],
+   ["Upcoming",state.appointments.filter(a=>!a.completedAt&&!appointmentDue(a))],
+   ["Completed today",state.appointments.filter(a=>a.completedAt)]];
+  for(const [label,events] of groups){
+   if(!events.length)continue;
+   const list=el("ul","appointment-list");
+   for(const a of events){
+    const chip=el("span","appointment-type",planTypes[a.kind]||"Appointment");chip.dataset.kind=a.kind;
+    let controls=null;
+    if(a.completedAt)controls=el("span","appointment-complete",icon("check"),appointmentCompletion(a));
+    else if(appointmentDue(a)){
+     const done=button("Done","check","button primary",()=>void markAppointmentDone(a,done));
+     done.setAttribute("aria-label","Mark "+a.label+" Done");
+     controls=el("div","appointment-actions",done);
+    }else if(a.editable===true)controls=el("div","appointment-actions",
+     button("Edit","pencil","button",()=>appointmentEditor(a)),button("Delete","trash","button",()=>appointmentEditor(a,true)));
+    list.append(el("li","card appointment-row",el("div","",chip,el("h3","",a.label),el("p","muted",appointmentWhen(a))),controls));
+   }
+   root.append(el("section","appointment-group",el("h3","",label),list));
   }
-  root.append(list);
+  root.dataset.appointmentDue=state.appointments.filter(a=>appointmentDue(a)).map(a=>a.id).join(",");
   if(state.appointmentMore)root.append(el("p","muted","Showing the next 60 appointments."));
  }
  syncClock();
@@ -680,8 +722,8 @@ function planRows(rows,emptyText,{portraits=true}={}){
  for(const row of rows){
   const name=val(row.label,"Unnamed plan"),title=el("div","",el("strong","",name),el("small","muted",planTypes[row.kind]||"Plan"));
   const lead=row.kind==="nurse"&&portraits?portraitControl(name,title):title;
-  list.append(el("li","",lead,el("span","plan-hours",hm(row.starts)?
-   hm(row.starts)+(hm(row.ends)?"–"+hm(row.ends):""):"Hours not provided")));
+  list.append(el("li","",lead,el("div","plan-hours",hm(row.starts)?
+   hm(row.starts)+(hm(row.ends)?"–"+hm(row.ends):""):"Hours not provided",row.completedAt?el("small","appointment-complete",appointmentCompletion(row)):null)));
  }
  return list;
 }
@@ -1664,6 +1706,13 @@ for(const b of document.querySelectorAll("[data-route]"))b.addEventListener("cli
 $("toggle-nav").addEventListener("click",()=>{state.collapsed=!state.collapsed;shell();});
 setInterval(()=>{
  syncClock();
+ if(state.appointmentsEnabled&&document.visibilityState==="visible"&&state.appointmentStatus==="ready"){
+  if(state.route==="today")renderAppointmentPeek();
+  if(state.route==="appointments"&&!$("record-dialog").open){
+   const current=state.appointments.filter(a=>appointmentDue(a)).map(a=>a.id).join(",");
+   if(current!==($("workspace").dataset.appointmentDue||"")&&!$("workspace").querySelector(".appointment-actions button:disabled"))render();
+  }
+ }
  if(state.messagesEnabled&&["messages","today"].includes(state.route)&&document.visibilityState==="visible")void loadMessages();
  if(state.staffPinAdmin&&state.route==="team"&&document.visibilityState==="visible")void staffSignins();
  if(state.member&&state.route==="calendar"&&!state.calendarLoading&&state.calendarDay!==now().day&&!$("record-dialog").open)void loadCalendar();

@@ -5,12 +5,13 @@ const base='https://icare.example/.netlify/functions/care-api';
 const papa='11111111-1111-4111-8111-111111111111',nurse='22222222-2222-4222-8222-222222222222', other='33333333-3333-4333-8333-333333333333';
 const appt='44444444-4444-4444-8444-444444444444';
 const get=(action,token,body)=> new Request(base+'?action='+action,{method:body?'POST':'GET',headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});
-function handler({actor=nurse, linked=true, failPatch=false, staffEnabled=true, hasLive=true, rows, requests=[]}={}){
+function handler({actor=nurse, linked=true, failPatch=false, staffEnabled=true, hasLive=true, rows, completionStatus="done", requests=[]}={}){
  const transport=async (raw,opt)=>{
   const u=new URL(raw);
   if(u.pathname==='/auth/v1/user')return Response.json({id:actor,app_metadata:actor===papa?{icare_schedule_admin:true}:{icare_live_staff:true,icare_staff_owner:papa}});
   if(u.pathname.endsWith('/care_members'))return Response.json([{user_id:actor,display_name:'Synthetic user',role:actor===papa?'papa':'nurse'}]);
   if(u.pathname.endsWith('/care_has_active_pin_account'))return Response.json(linked);
+  if(u.pathname.endsWith('/care_complete_appointment')){requests.push({u,opt});return Response.json({status:completionStatus});}
   if(u.pathname.endsWith('/care_calendar_plans')){
    requests.push({u,opt});
    if(failPatch)return Response.json([]);
@@ -35,10 +36,10 @@ test('Bangkok date and time at UTC rollover, read only appointment types, do not
  assert.equal(r.status,200);
  assert.equal(r.headers.get('cache-control'),'no-store, private');
  const [e]=(await r.json()).events;
- assert.deepEqual(e,{id:appt,day:'2027-01-01',kind:'pt',label:'Synthetic PT',starts:'08:15',ends:null,revision:1,editable:false});
+ assert.deepEqual(e,{id:appt,day:'2027-01-01',kind:'pt',label:'Synthetic PT',starts:'08:15',ends:null,revision:1,editable:false,completedAt:null,completedBy:null});
  const u=requests[0].u;
  assert.equal(u.searchParams.get('day'),'gte.2027-01-01');
- assert.match(u.searchParams.get('or'), /00:10/);
+ assert.equal(u.searchParams.get('or'),null);
  assert.equal(u.searchParams.get('kind'),'in.(appointment,pt,ot)');
  assert.equal(u.searchParams.get('cancelled_at'),'is.null');
 });
@@ -58,4 +59,20 @@ test('nurse can add and update only through ownership and revision checks; Papa 
  assert.equal(JSON.parse(requests[2].opt.body).cancelled_at,'2026-12-31T17:10:00.000Z');
  for(const input of [{...data,kind:'nurse'},{...data,day:'2026-12-31'},{...data,starts:'00:01'},{...data,ends:'07:00'}])
    assert.equal((await h(get('save-appointment','test',{...input,operation:'add'}))).status,400);
+});
+
+test('completion is available to an authorized nurse without edit ownership, but never without an active session',async()=>{
+ const requests=[];
+ const data={id:appt,revision:1,completedBy:'Cannot spoof'};
+ const h=handler({actor:other,requests});
+ assert.equal((await h(get('complete-appointment',undefined,data))).status,401);
+ assert.equal((await handler({linked:false})(get('complete-appointment','test',data))).status,403);
+ const r=await h(get('complete-appointment','test',data));
+ assert.deepEqual(await r.json(),{done:true});
+ assert.deepEqual(JSON.parse(requests[0].opt.body),{p_id:appt,p_revision:1});
+ assert.equal((await h(get('complete-appointment','test',{...data,revision:0}))).status,400);
+ for(const [value,code] of [['not_due','appointment_not_due'],['conflict','appointment_conflict']]){
+  const r=await handler({completionStatus:value})(get('complete-appointment','test',data));
+  assert.equal(r.status,409);assert.equal((await r.json()).code,code);
+ }
 });
