@@ -723,7 +723,7 @@ function planRows(rows,emptyText,{portraits=true}={}){
   const name=val(row.label,"Unnamed plan"),title=el("div","",el("strong","",name),el("small","muted",planTypes[row.kind]||"Plan"));
   const lead=row.kind==="nurse"&&portraits?portraitControl(name,title):title;
   list.append(el("li","",lead,el("div","plan-hours",hm(row.starts)?
-   hm(row.starts)+(hm(row.ends)?"–"+hm(row.ends):""):"Hours not provided",row.completedAt?el("small","appointment-complete",appointmentCompletion(row)):null)));
+   hm(row.starts)+(hm(row.ends)?"–"+hm(row.ends):""):"Hours not provided",row.completedAt?el("small","appointment-complete",icon("check"),appointmentCompletion(row)):null)));
  }
  return list;
 }

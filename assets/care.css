@@ -343,5 +343,5 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 #message-photo{width:100%;min-width:0}
 .appointment-group{margin-block:1.15rem}
 .appointment-group>h3{margin:0 0 .45rem;font-size:.95rem}
-.appointment-complete{display:flex;align-items:center;gap:.35rem;color:var(--accent);font-size:.85rem;font-weight:650}
-.appointment-complete svg{width:1rem;height:1rem}
+.appointment-complete{display:inline-flex;align-items:center;justify-content:flex-start;gap:.45rem;color:#14532d;background:#dcfce7;border:1px solid #86dba9;border-radius:999px;padding:.25rem .55rem .25rem .32rem;font-size:.85rem;font-weight:700;max-width:100%}
+.appointment-complete svg{flex:0 0 auto;width:1.25rem;height:1.25rem;padding:.22rem;border-radius:50%;background:#15803d;color:#fff;stroke-width:2.7}

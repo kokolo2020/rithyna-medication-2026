@@ -28,7 +28,12 @@ try{
  assert.equal(await p.getByRole('button',{name:/^Mark .* Done$/}).count(),0);
  await p.clock.fastForward(20000);
  await p.getByRole('button',{name:'Mark Example PT Done',exact:true}).click();
- await p.getByText('Done · Example Nurse',{exact:true}).waitFor();
+ const status=p.getByText('Done · Example Nurse',{exact:true});
+ await status.waitFor();
+ const tick=status.locator('svg');
+ assert.equal(await tick.locator('use').getAttribute('href'),'#check');
+ assert.equal(await tick.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(21, 128, 61)');
+ assert.equal(await tick.evaluate(el=>getComputedStyle(el).color),'rgb(255, 255, 255)');
  assert.equal(called,1);
  assert.equal(await p.getByRole('button',{name:/^Mark .* Done$/}).count(),0);
  assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
