@@ -5,7 +5,7 @@ const papa='11111111-1111-4111-8111-111111111111', target='22222222-2222-4222-82
  other='33333333-3333-4333-8333-333333333333', id='44444444-4444-4444-8444-444444444444';
 const jpeg=Buffer.from([255,216,255,...Array(15).fill(32),255,217]).toString('base64');
 test('only Papa can send a photo, photo-only works, read access stays delegated to the same authenticated actor', async()=>{
- let sent=[], actors={papa,target,other}, disabled=false;
+ let sent=[], actors={papa,target,other}, disabled=false, deleted=false;
  const h=createHandler({env:{SUPABASE_URL:'https://db.example',SUPABASE_ANON_KEY:'anon'},staffEnabled:true,liveOwner:{id:papa},
   transport:async(raw,opt)=>{
    const path=new URL(raw).pathname, token=new Headers(opt.headers).get('authorization')?.slice(7), uid=actors[token];
@@ -14,8 +14,9 @@ test('only Papa can send a photo, photo-only works, read access stays delegated 
    if(path.endsWith('/care_members'))return Response.json([{user_id:uid,display_name:'Fictional',role:uid===papa?'papa':'nurse'}]);
    if(path.endsWith('/care_has_active_pin_account'))return Response.json(!disabled);
    if(path.endsWith('/care_send_message_photo')||path.endsWith('/care_message_send')){sent.push({path,token,body});return Response.json(true);}
-   if(path.endsWith('/care_message_box_with_photos'))return Response.json({messages:uid===other?[]:[{id,has_photo:true}],nurses:[]});
-   if(path.endsWith('/care_message_photo')){assert.deepEqual(body,{p_sender:papa,p_id:id});return Response.json(uid===other?null:jpeg);}
+   if(path.endsWith('/care_message_delete_everyone')){assert.equal(token,'papa');assert.deepEqual(body,{p_message:id});deleted=true;return Response.json(true);}
+   if(path.endsWith('/care_message_box_with_photos'))return Response.json({messages:uid===other||deleted?[]:[{id,has_photo:true}],nurses:[]});
+   if(path.endsWith('/care_message_photo')){assert.deepEqual(body,{p_sender:papa,p_id:id});return Response.json(uid===other||deleted?null:jpeg);}
    throw Error(path);
   }});
  const api=(action,actor,payload)=>h(new Request('https://app.example/api?action='+action,{method:payload?'POST':'GET',
@@ -39,5 +40,11 @@ test('only Papa can send a photo, photo-only works, read access stays delegated 
  assert.equal(allowed.headers.get('cache-control'),'no-store, private');assert.deepEqual(await allowed.json(),{photo:jpeg});
  assert.equal((await api('message-photo','other',read)).status,404);
  assert.equal((await api('message-photo','target',{...read,id:'bad'})).status,400);
+ assert.equal((await api('delete-message-everyone',null,{message:id})).status,401);
+ assert.equal((await api('delete-message-everyone','target',{message:id})).status,403);
+ assert.equal((await api('delete-message-everyone','papa',{message:'not-id'})).status,400);
+ assert.deepEqual(await (await api('delete-message-everyone','papa',{message:id,sender:other})).json(),{deleted:true});
+ assert.deepEqual(await (await api('message-box','target')).json(),{messages:[],nurses:[]});
+ assert.equal((await api('message-photo','target',read)).status,404);
  disabled=true;assert.equal((await api('message-photo','target',read)).status,403);
 });

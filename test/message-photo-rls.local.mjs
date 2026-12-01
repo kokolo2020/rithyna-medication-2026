@@ -3,15 +3,17 @@ import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 const db=new PGlite();
 const id=i=>i+'0000000-0000-4000-8000-000000000000';
-const [team,team2,papa,target,other,outsider,disabled,mid]=[1,2,3,4,5,6,7,8].map(id);
+const [team,team2,papa,target,other,outsider,disabled,mid,anotherPapa,replyId]=[1,2,3,4,5,6,7,8,9].map(id).concat("00000000-0000-4000-8000-000000000010");
+// The related response is an independent message.
+
 await db.exec(`
  create role anon; create role authenticated;
  create table test_members(user_id uuid primary key,team_id uuid,role text,active boolean);
  insert into test_members values ('${papa}','${team}','papa',true), ('${target}','${team}','nurse',true),
- ('${other}','${team}','nurse',true), ('${outsider}','${team2}','nurse',true), ('${disabled}','${team}','nurse',false);
+ ('${other}','${team}','nurse',true), ('${outsider}','${team2}','nurse',true), ('${disabled}','${team}','nurse',false), ('${anotherPapa}','${team}','papa',true);
  create table public.care_messages(team_id uuid,sender_kind text,sender_id uuid,id uuid,staff_id uuid,body text,
    primary key(team_id,sender_kind,sender_id,id));
- create table public.care_message_dismissals(team_id uuid,viewer_id uuid,sender_kind text,sender_id uuid,message_id uuid);
+ create table public.care_message_dismissals(team_id uuid,viewer_id uuid,sender_kind text,sender_id uuid,message_id uuid, foreign key(team_id,sender_kind,sender_id,message_id) references public.care_messages(team_id,sender_kind,sender_id,id));
  create function public.care_message_actor() returns table(user_id uuid,team_id uuid,role text) language sql stable security definer set search_path=''
  as $$select user_id,team_id,role from public.test_members where user_id=nullif(current_setting('test.actor',true),'')::uuid and active$$;
  create function public.care_message_send(p_id uuid,p_body text,p_recipient uuid) returns boolean language plpgsql security definer set search_path='' as $$
@@ -46,4 +48,20 @@ await actor(disabled);await assert.rejects(photo,/No messaging access/);
 await db.exec(`reset role; insert into public.care_message_dismissals values ('${team}','${target}','papa','${papa}','${mid}');`);
 await actor(target);assert.equal(await photo(),null);assert.equal((await box()).messages.length,0);
 await actor(papa);assert.equal(await photo(),jpeg);
+await db.exec('reset role');
+await db.exec(await readFile('supabase/migrations/20261201020000_icare_message_delete_everyone.sql','utf8'));
+await db.exec(`insert into public.care_messages values ('${team}','nurse','${target}','${replyId}','${target}','A separate reply');`);
+const remove=(message=mid)=>scalar('select public.care_message_delete_everyone($1) v',[message]);
+await actor('','anon');await assert.rejects(remove,/permission denied/);
+await actor(target);await assert.rejects(remove,/Papa access required/);
+await actor(anotherPapa);assert.equal(await remove(),false);
+await actor(papa);assert.equal(await remove(replyId),false);
+assert.equal(await remove(),true);assert.equal(await remove(),true);
+assert.equal(await add(),false);
+assert.equal(await photo(),null);assert.equal((await box()).messages.some(m=>m.id===mid),false);
+await actor(target);assert.equal(await photo(),null);assert.equal((await box()).messages.some(m=>m.id===mid),false);
+assert.equal((await box()).messages.some(m=>m.id===replyId),true);
+await db.exec('reset role');
+assert.equal(await scalar('select count(*)::integer v from icare_message_media.photos'),0);
+assert.equal(await scalar('select count(*)::integer v from public.care_message_dismissals'),0);
 await db.close();console.log('SQL migration: sender, recipient, wrong nurse, separate team, disabled, anonymous, dismissal and retry checks passed');

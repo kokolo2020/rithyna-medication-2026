@@ -3,7 +3,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
-  ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
+  ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["delete-message-everyone","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
@@ -219,7 +219,7 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         ...(staffEnabled&&lookup.scheduleAdmin?{staffPinAdmin:true}:{}),
         ...(liveOwner&&(lookup.scheduleAdmin||(staffEnabled&&actor.role==="nurse"))?{appointmentsEnabled:true}:{}),
         ...(staffEnabled&&liveOwner&&(lookup.scheduleAdmin||actor.role==="nurse")?{messagesEnabled:true}:{})});
-      if(["message-box","message-photo","send-message","respond-message","dismiss-message","therapist-link"].includes(action)){
+      if(["message-box","message-photo","send-message","respond-message","dismiss-message","delete-message-everyone","therapist-link"].includes(action)){
         if(!staffEnabled||!liveOwner||(!lookup.scheduleAdmin&&actor.role!=="nurse"))return forbidden();
         let endpoint,body;
         if(action==="message-box"){endpoint="care_message_box_with_photos";body={};}
@@ -253,6 +253,12 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
             return bodyInvalid("Select a message to delete.");
           endpoint="care_message_dismiss";body={p_sender:b.sender,p_message:b.message,p_kind:b.kind};
         }
+        if(action==="delete-message-everyone"){
+          if(!lookup.scheduleAdmin||actor.role!=="papa")return forbidden();
+          const b=await readBody(request);
+          if(typeof b?.message!=="string"||!UUID.test(b.message))return bodyInvalid("Select a message to delete.");
+          endpoint="care_message_delete_everyone";body={p_message:b.message};
+        }
         if(action==="therapist-link"){
           if(!lookup.scheduleAdmin)return forbidden();
           const b=await readBody(request);
@@ -270,6 +276,8 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
             validMessageJpeg(result.data)?respond(200,{photo:result.data}):unavailable();
         if(action==="send-message"||action==="respond-message")
           return result.data===true?respond(200,{sent:true}):fail(409,"The message wasn’t accepted. Refresh and check the recipient.","message_conflict");
+        if(action==="delete-message-everyone")
+          return result.data===true?respond(200,{deleted:true}):fail(404,"This sent message isn’t available.","message_unavailable");
         if(action==="dismiss-message")
           return result.data===true?respond(200,{dismissed:true}):fail(404,"This message isn’t available.","message_unavailable");
         if(action==="therapist-link")

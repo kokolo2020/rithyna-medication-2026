@@ -1429,7 +1429,7 @@ function respondToMessage(msg,kind,id,text){
 function replyToPapa(msg){
  const dialog=$("record-dialog"),v=state.version;
  if(dialog.open||state.member?.role!=="nurse")return;
- const title=el("h2","","Reply to Papa");title.id="record-title";
+ const title=el("h2","","Reply to Papa");title.id="record-title";title.dataset.replyMessage=msg.message_sender+"/"+msg.id;
  const editor=messageForm({formLabel:"Your reply",sendLabel:"Send reply",send:({id,text})=>{
   if(v!==state.version||!dialog.open||!dialog.contains(title))throw new ApiError(401);
   return respondToMessage(msg,"reply",id,text);
@@ -1445,25 +1445,29 @@ function replyToPapa(msg){
 function confirmMessageDismissal(msg){
  const dialog=$("record-dialog"),v=state.version;
  if(dialog.open||!state.messagesEnabled)return;
- const heading=el("h2","","Delete for me?");heading.id="record-title";
+ const everyone=state.scheduleAdmin&&msg.sender_kind==="papa"&&msg.message_sender===state.member?.id;
+ const label=everyone?"Delete for everyone":"Delete for me";
+ const heading=el("h2","",label+"?");heading.id="record-title";
  const status=el("p","error");status.setAttribute("role","status");
  const cancel=button("Cancel",null,"button",()=>dialog.close());
- const remove=button("Delete for me","trash","button danger",async()=>{
+ const remove=button(label,"trash","button danger",async()=>{
   if(remove.disabled)return;
   remove.disabled=cancel.disabled=true;status.textContent="";
   try{
-   const out=await api("dismiss-message",{method:"POST",data:{sender:msg.message_sender,kind:msg.sender_kind,message:msg.id}});
-   if(out?.dismissed!==true)throw new ApiError(502);
+   const out=everyone?await api("delete-message-everyone",{method:"POST",data:{message:msg.id}}):
+    await api("dismiss-message",{method:"POST",data:{sender:msg.message_sender,kind:msg.sender_kind,message:msg.id}});
+   if((everyone?out?.deleted:out?.dismissed)!==true)throw new ApiError(502);
    if(v!==state.version)return;
    if(dialog.open&&dialog.contains(heading))dialog.close();
-   say("Removed from your inbox.");void loadMessages();
+   say(everyone?"Deleted for everyone.":"Removed from your inbox.");void loadMessages();
   }catch(e){
    if(v!==state.version)return;
    if(e.status===401){signout("Your session expired. Sign in again.");return;}
    if(dialog.open&&dialog.contains(heading))status.textContent="Couldn’t remove this message. Try again.";
   }finally{remove.disabled=cancel.disabled=false;}
  });
- dialog.replaceChildren(heading,el("p","","It will disappear from your inbox. The other person will keep their copy."),
+ dialog.replaceChildren(heading,el("p","",everyone?"This message and any attached photo will be removed from both inboxes. This can’t be undone.":
+  "It will disappear from your inbox. The other person will keep their copy."),
   status,el("div","actions",cancel,remove));dialog.showModal();cancel.focus();
 }
 function messagePhoto(msg){
@@ -1493,7 +1497,8 @@ function messageRow(msg, parent){
  const stamp=el("small","muted",noteStamp(msg.sent_at));
  const remove=uuidLink.test(msg.id||"")&&uuidLink.test(msg.message_sender||"")?
   button("","trash","icon-button message-delete",()=>confirmMessageDismissal(msg)):null;
- if(remove){remove.title="Delete for me";remove.setAttribute("aria-label","Delete for me");}
+ if(remove){const label=parent&&msg.sender_kind==="papa"&&msg.message_sender===state.member?.id?"Delete for everyone":"Delete for me";
+  remove.title=label;remove.setAttribute("aria-label",label);}
 
  const received=()=>el("span","message-received",icon("check"),"Confirmed received");
  const row=el("li","message-row",el("div","message-meta",el("strong","",heading),el("div","message-row-tools",stamp,remove)),
@@ -1532,6 +1537,11 @@ async function loadMessages(){
   const data=await api("message-box");
   if(!active())return;
   const messages=dataShape(data,"messages"),parent=state.scheduleAdmin;
+  const dialog=$("record-dialog");
+  const replyKey=dialog.open?dialog.querySelector("[data-reply-message]")?.dataset.replyMessage:null;
+  if(replyKey&&!messages.some(m=>m.sender_kind==="papa"&&m.message_sender+"/"+m.id===replyKey)){
+   dialog.close();say("This message is no longer available.");
+  }
   const latest=messages.find(m=>parent?m.sender_kind!=="papa":m.sender_kind==="papa"&&!m.replied);
   if(latest&&state.route==="today"){
    const previewKey=JSON.stringify(latest);
