@@ -837,7 +837,7 @@ async function loadDirectory(){
     const edit=button("","pencil","icon-button",()=>openDirectoryEditor("edit",person));
     const remove=button("","trash","icon-button",()=>openDirectoryEditor("archive",person));
     edit.setAttribute("aria-label","Edit "+person.name);remove.setAttribute("aria-label","Remove "+person.name);
-    const pin=kind==="nurse"&&state.staffPinAdmin?button("Set PIN","shield","button",()=>openStaffPin(person)):null;
+    const pin=kind==="nurse"&&state.staffPinAdmin?button("Set / Reset PIN","shield","button",()=>openStaffPin(person)):null;
     const portal=kind!=="nurse"&&state.messagesEnabled?button("","note","icon-button",()=>openTherapistLink(person)):null;
     if(portal){portal.title="Manage message link";portal.setAttribute("aria-label","Message link for "+person.name);}
     const name=el("strong","",person.name);
@@ -846,7 +846,7 @@ async function loadDirectory(){
    }
    return group;
   };
-  list.replaceChildren(el("p","muted","Adding a listing does not change shifts or send alerts. Use Set PIN to enable a nurse’s sign-in."),
+  list.replaceChildren(el("p","muted","Use Set / Reset PIN to enable a nurse’s sign-in or replace an existing PIN."),
    ...Object.entries(teamRoles).map(([kind,heading])=>sectionFor(kind,heading,people.filter(x=>x.role===kind&&!x.archived))));
   if(state.staffPinAdmin){
    const notices=el("section","card care-plan-card",el("p","muted","Checking sign-in messages…"));
@@ -938,17 +938,17 @@ async function openStaffLink(){
 function openStaffPin(person){
  const dialog=$("record-dialog"),v=state.version;
  if(dialog.open||!state.staffPinAdmin||person.role!=="nurse")return;
- const title=el("h2","","Set PIN for "+person.name);title.id="record-title";
+ const title=el("h2","","Set / Reset PIN for "+person.name);title.id="record-title";
  const makeField=id=>{
   const e=input("password",id);e.inputMode="numeric";e.autocomplete="new-password";
   e.maxLength=6;e.pattern="[0-9]{6}";e.required=true;return e;
  };
  const pin=makeField("nurse-pin"),again=makeField("repeat-nurse-pin");
  const msg=el("p","error");msg.setAttribute("role","alert");msg.hidden=true;
- const save=el("button","button primary","Set PIN");save.type="submit";
+ const save=el("button","button primary","Save new PIN");save.type="submit";
  const close=button("Cancel",null,"button",()=>dialog.close());
  const form=el("form","",title,
-  el("p","muted","Use a different six-digit PIN for each nurse. It won’t be shown again. Share it privately."),
+  el("p","muted","This replaces any existing PIN for future sign-ins. Choose a different six-digit PIN for each nurse and share it privately. The old PIN isn’t needed or shown."),
   label("Six-digit PIN","shield",pin),label("Repeat PIN","shield",again),
   msg,el("div","actions",close,save));
  form.addEventListener("submit",async e=>{
@@ -957,17 +957,17 @@ function openStaffPin(person){
   if(pin.value!==again.value){msg.textContent="The two PINs don’t match.";msg.hidden=false;return;}
   save.disabled=true;close.disabled=true;
   try{
-   const data={id:person.id,pin:pin.value};
+   const data={id:person.id,pin:pin.value,replace:true};
    const result=await api("set-staff-pin",{method:"POST",data});
    if(v!==state.version)return;
-   if(!result.created)throw new ApiError(502);
-   dialog.close();say(person.name+" can now sign in as Nurse using the PIN you set.");
+   if(result.created!==true&&result.reset!==true)throw new ApiError(502);
+   dialog.close();say(result.reset?person.name+"’s PIN was reset. Share the new PIN privately.":person.name+" can now sign in as Nurse using the PIN you set.");
   }catch(e){
    if(v!==state.version)return;
    if(e.status===401){signout("Your session expired. Sign in again.");return;}
-   msg.textContent=e.status===409?"A PIN has already been set for this nurse. No change was made.":
+   msg.textContent=e.status===409?"The PIN couldn’t be replaced. Check that the nurse’s listing still uses her original sign-in name.":
     e.status===400?"Choose a different six-digit PIN. Common patterns are not accepted.":
-    "The setup couldn’t be verified. Check whether the nurse can sign in before trying again.";
+    "The PIN change couldn’t be verified. Check whether the nurse can sign in before trying again.";
    msg.hidden=false;
   }finally{pin.value=again.value="";save.disabled=false;close.disabled=false;}
  });

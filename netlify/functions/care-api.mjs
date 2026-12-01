@@ -274,12 +274,16 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       if(action==="set-staff-pin"){
         if(!staffEnabled||!liveOwner||!lookup.scheduleAdmin)return forbidden();
         const body=await readBody(request);
-        if(!UUID.test(body?.id||"")||typeof body.pin!=="string"||!/^\d{6}$/.test(body.pin))
+        if(typeof body?.id!=="string"||!UUID.test(body.id)||typeof body.pin!=="string"||!/^\d{6}$/.test(body.pin)||
+           (body.replace!==undefined&&typeof body.replace!=="boolean"))
           return bodyInvalid("Enter a six-digit nurse PIN.");
-        const set=await upstream("/functions/v1/icare-nurse-signin",{token,body:{action:"set-pin",id:body.id,pin:body.pin}});
+        const set=await upstream("/functions/v1/icare-nurse-signin",{token,body:{action:body.replace===true?"save-pin":"set-pin",id:body.id,pin:body.pin}});
         if(set.status===400)return bodyInvalid("Choose a six-digit PIN that is not a common pattern.");
-        if(set.status===409)return fail(409,"This nurse already has a PIN.","already_configured");
+        if(set.status===409)return set.data?.code==="nurse_name_changed"
+          ?fail(409,"This nurse’s sign-in name changed. The PIN wasn’t replaced.","nurse_name_changed")
+          :fail(409,"This nurse already has a PIN.","already_configured");
         if(set.status===403)return forbidden();
+        if(set.ok&&set.data?.reset===true&&body.replace===true)return respond(200,{reset:true});
         return set.ok&&set.data?.created===true?respond(201,{created:true}):unavailable();
       }
       if(action==="directory"||action==="save-directory"){

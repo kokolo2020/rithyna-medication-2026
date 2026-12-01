@@ -44,7 +44,7 @@ Deno.serve(async request=>{
    const notice=await call("/rest/v1/rpc/care_note_staff_signin",{method:"POST",body:{p_key:k,p_user:auth.data.user.id}}).catch(()=>null);
    return reply(200,{accessToken:auth.data.access_token,arrivalUpdated:notice?.data===true});
   }
-  if(input.action!=="set-pin"||!uuid.test(input.id||""))return bad();
+  if(!["set-pin","save-pin"].includes(input.action)||typeof input.id!=="string"||!uuid.test(input.id))return bad();
   const token=/^Bearer (.+)$/.exec(request.headers.get("authorization")||"")?.[1];if(!token)return denied();
   const owner=await call("/auth/v1/user",{credential:anon,token});
   if(!owner.ok||!uuid.test(owner.data?.id||"")||owner.data?.app_metadata?.icare_schedule_admin!==true)return blocked();
@@ -57,9 +57,27 @@ Deno.serve(async request=>{
   if(!person.ok||person.data?.length!==1||!entry)return blocked();
   const nurseKey=String(entry.name).trim().toLowerCase();
   if(!keyRx.test(nurseKey)||/^(\d)\1{5}$/.test(input.pin)||["123456","654321","121212","112233"].includes(input.pin))return bad();
-  const known=await call("/rest/v1/care_staff_pin_accounts?"+eq({select:"user_id",directory_id:"eq."+entry.id,limit:"1"}));
-  if(!known.ok)return unavailable();
-  if(known.data?.length)return reply(409,{code:"already_configured"});
+  const known=await call("/rest/v1/care_staff_pin_accounts?"+eq({select:"user_id,nurse_key",directory_id:"eq."+entry.id,limit:"2"}));
+  if(!known.ok||!Array.isArray(known.data)||known.data.length>1)return unavailable();
+  if(known.data.length){
+   if(input.action==="set-pin")return reply(409,{code:"already_configured"});
+   const account=known.data[0];
+   if(!uuid.test(account?.user_id||"")||account.user_id===ownerId)return blocked();
+   if(account.nurse_key!==nurseKey)return reply(409,{code:"nurse_name_changed"});
+   const uid=account.user_id, path="/auth/v1/admin/users/"+uid;
+   const member=await call("/rest/v1/care_members?"+eq({select:"user_id",user_id:"eq."+uid,team_id:"eq."+team,role:"eq.nurse",active:"eq.true",limit:"2"}),{credential:anon,token});
+   if(!member.ok||!Array.isArray(member.data))return unavailable();
+   if(member.data.length!==1||member.data[0]?.user_id!==uid)return blocked();
+   const target=await call(path);
+   if(!target.ok)return unavailable();
+   if(target.data?.id!==uid||target.data?.email!==await alias(nurseKey)||
+      target.data?.app_metadata?.icare_live_staff!==true||target.data?.app_metadata?.icare_staff_owner!==ownerId)return blocked();
+   // Change only the password on the existing identity; clinical records and links stay attached.
+   const changed=await call(path,{method:"PUT",body:{password:await password(nurseKey,input.pin)}});
+   if(changed.ok&&changed.data?.id===uid)return reply(200,{reset:true});
+   if(changed.data?.error_code==="same_password"||changed.data?.code==="same_password")return bad();
+   return unavailable();
+  }
   const user=await call("/auth/v1/admin/users",{method:"POST",body:{email:await alias(nurseKey),password:await password(nurseKey,input.pin),email_confirm:true,app_metadata:{icare_live_staff:true,icare_staff_owner:ownerId}}});
   const uid=user.data?.id;
   if(!user.ok||!uuid.test(uid||""))return unavailable();
