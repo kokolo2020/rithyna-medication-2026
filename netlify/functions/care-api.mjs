@@ -440,14 +440,14 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
           return bodyInvalid("Choose a valid calendar month.");
         const end=new Date(month+"T00:00:00Z");end.setUTCMonth(end.getUTCMonth()+1);
         const tomorrow=bangkokDay(new Date(clock()+86400000));
-        const fields="day,kind,label,starts,ends,completed_at,completed_by_name";
+        const fields="id,revision,day,kind,label,starts,ends,completed_at,completed_by_name";
         const criteria="select="+fields+"&day=gte."+month+"&day=lt."+end.toISOString().slice(0,10)+"&cancelled_at=is.null&order=day.asc,starts.asc.nullslast,id.asc&limit=150";
         const [rows,next]=await Promise.all([
           upstream("/rest/v1/care_calendar_plans?"+criteria,{token}),
           upstream("/rest/v1/care_calendar_plans?select="+fields+"&day=eq."+tomorrow+"&cancelled_at=is.null&order=starts.asc.nullslast,id.asc&limit=24",{token})
         ]);
         if(!rows.ok||!next.ok||!Array.isArray(rows.data)||!Array.isArray(next.data))return unavailable();
-        const clean=z=>({day:z.day,kind:z.kind,label:z.label,starts:z.starts?.slice(0,5)??null,ends:z.ends?.slice(0,5)??null,completedAt:z.completed_at??null,completedBy:z.completed_by_name??null});
+        const clean=z=>({...(z.kind!=="nurse"&&UUID.test(z.id)&&Number.isInteger(z.revision)?{id:z.id,revision:z.revision}:{}),day:z.day,kind:z.kind,label:z.label,starts:z.starts?.slice(0,5)??null,ends:z.ends?.slice(0,5)??null,completedAt:z.completed_at??null,completedBy:z.completed_by_name??null});
         return respond(200,{month,tomorrow,events:rows.data.map(clean),tomorrowEvents:next.data.map(clean)});
       }
       if(action==="amend-record"){

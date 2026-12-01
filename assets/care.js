@@ -567,7 +567,15 @@ function appointmentCompletion(a){
 function upcomingAppointment(){
  return state.appointments.find(a=>!a.completedAt&&!appointmentDue(a));
 }
+const calendarCompletionButtons=new WeakMap();
+function syncCalendarDone(){
+ for(const control of $("workspace").querySelectorAll(".calendar-mark-done")){
+  const a=calendarCompletionButtons.get(control);
+  if(a)control.hidden=!appointmentDue(a);
+ }
+}
 async function markAppointmentDone(a,control){
+ const refresh=()=>state.route==="calendar"?loadCalendar():loadAppointments();
  if(control.disabled||!appointmentDue(a))return;
  const v=state.version;
  control.disabled=true;
@@ -576,12 +584,12 @@ async function markAppointmentDone(a,control){
   if(v!==state.version)return;
   if(out.done!==true)throw new ApiError(502);
   say("Appointment marked Done.");
-  await loadAppointments();
+  await refresh();
  }catch(error){
   if(v!==state.version)return;
   if(error.status===401){signout("Your session expired. Sign in again.");return;}
   say(error.code==="appointment_not_due"?"Done is available once the scheduled time has passed.":"Couldn’t verify the change. Refresh before trying again.");
-  if(error.status===409)void loadAppointments();
+  if(error.status===409)void refresh();
  }finally{control.disabled=false;}
 }
 function renderAppointmentPeek(){
@@ -722,8 +730,15 @@ function planRows(rows,emptyText,{portraits=true}={}){
  for(const row of rows){
   const name=val(row.label,"Unnamed plan"),title=el("div","",el("strong","",name),el("small","muted",planTypes[row.kind]||"Plan"));
   const lead=row.kind==="nurse"&&portraits?portraitControl(name,title):title;
-  list.append(el("li","",lead,el("div","plan-hours",hm(row.starts)?
-   hm(row.starts)+(hm(row.ends)?"–"+hm(row.ends):""):"Hours not provided",row.completedAt?el("small","appointment-complete",icon("check"),appointmentCompletion(row)):null)));
+  let result=null;
+  if(row.completedAt)result=el("span","appointment-complete",icon("check"),appointmentCompletion(row));
+  else if(state.appointmentsEnabled&&state.route==="calendar"&&["appointment","pt","ot"].includes(row.kind)&&uuidLink.test(row.id||"")&&Number.isInteger(row.revision)&&hm(row.starts)){
+   result=button("Done","check","button primary calendar-mark-done",()=>void markAppointmentDone(row,result));
+   result.setAttribute("aria-label","Mark "+name+" Done");
+   calendarCompletionButtons.set(result,row);result.hidden=!appointmentDue(row);
+  }
+  list.append(el("li","",lead,el("div","calendar-plan-status",result,el("span","plan-hours",hm(row.starts)?
+   hm(row.starts)+(hm(row.ends)?"–"+hm(row.ends):""):"Hours not provided"))));
  }
  return list;
 }
@@ -1706,6 +1721,7 @@ for(const b of document.querySelectorAll("[data-route]"))b.addEventListener("cli
 $("toggle-nav").addEventListener("click",()=>{state.collapsed=!state.collapsed;shell();});
 setInterval(()=>{
  syncClock();
+ if(state.route==="calendar"&&document.visibilityState==="visible")syncCalendarDone();
  if(state.appointmentsEnabled&&document.visibilityState==="visible"&&state.appointmentStatus==="ready"){
   if(state.route==="today")renderAppointmentPeek();
   if(state.route==="appointments"&&!$("record-dialog").open){
@@ -1720,7 +1736,7 @@ setInterval(()=>{
 },15000);
 document.addEventListener("visibilitychange",()=>{
  if(state.member&&document.visibilityState==="visible"){
-  if(state.route==="calendar"&&!state.calendarLoading&&!$("record-dialog").open&&state.calendarDay!==now().day)void loadCalendar();
+  if(state.route==="calendar"&&!state.calendarLoading&&!$("record-dialog").open&&!$("workspace").querySelector(".calendar-mark-done:disabled"))void loadCalendar();
   void loadCare();
   if(["today","appointments"].includes(state.route))void loadAppointments();
   if(state.messagesEnabled&&["messages","today"].includes(state.route))void loadMessages();

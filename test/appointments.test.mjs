@@ -76,3 +76,15 @@ test('completion is available to an authorized nurse without edit ownership, but
   assert.equal(r.status,409);assert.equal((await r.json()).code,code);
  }
 });
+
+test('only Papa can load the calendar, with completion coordinates for appointments but never nurse shifts',async()=>{
+ const rows=[{id:appt,revision:2,day:'2027-01-01',kind:'pt',label:'PT',starts:'00:01:00',ends:'00:02:00',completed_at:'2026-12-31T17:08:00Z',completed_by_name:'Example Nurse'},
+  {id:nurse,revision:1,day:'2027-01-01',kind:'nurse',label:'Shift',starts:'08:00:00',ends:'20:00:00'}];
+ const req=get('calendar&date=2027-01-01','test');
+ assert.equal((await handler()(req)).status,403);
+ const r=await handler({actor:papa,rows})(req);
+ assert.equal(r.status,200);
+ const [pt,shift]=(await r.json()).events;
+ assert.equal(pt.id,appt);assert.equal(pt.revision,2);assert.equal(pt.completedBy,'Example Nurse');
+ assert.equal(shift.id,undefined);assert.equal(shift.revision,undefined);
+});
