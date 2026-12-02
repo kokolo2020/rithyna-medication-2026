@@ -318,7 +318,7 @@ function render(){
  if(state.load!=="ready"){root.append(empty("Care information couldn’t load","No new record can be made until the schedule and history load. "+emptyMessage,"shield"));syncClock();return;}
  if(today){
   const canAdd=canAddExtraMedication();
-  const addFallback=()=>{if(canAdd)actions.prepend(button("Add medication","plus","button",openExtraMedication));};
+  const addFallback=()=>{if(canAdd)actions.prepend(extraMedicationAction());};
   if(!state.slots.length){addFallback();root.append(empty("No medications scheduled","There are no schedule entries for this date."));syncClock();return;}
   const pending=state.slots.filter(s=>{const row=recorded(s.id,state.day);return !row||row.voided;});
   if(!pending.length){addFallback();root.append(empty("No doses left to record today","Confirmed doses are in Records.","check"));syncClock();return;}
@@ -345,13 +345,12 @@ function render(){
      });
      confirm.dataset.confirmTime=hm(s.time);a.append(confirm);
     }
-    const different=button("Log different time","clock","button",()=>{if(state.day===day&&(!(corrected||s.oneTime)||now().time>=hm(s.time)))openRecord(s);});
+    const different=button("","clock","icon-button time-log-action",()=>{if(state.day===day&&(!(corrected||s.oneTime)||now().time>=hm(s.time)))openRecord(s);});
+    different.setAttribute("aria-label","Log different time");different.title="Log different time";
     if((corrected||s.oneTime)&&hm(s.time))different.dataset.confirmTime=hm(s.time);
     if(canAdd){
-     const add=button("","plus","icon-button extra-med-action",openExtraMedication);
-     add.setAttribute("aria-label","Add medication");add.title="Add one-time medication";
      a.classList.add("with-extra-med");
-     a.append(el("div","extra-med-group",different,add));
+     a.append(el("div","extra-med-group",different,extraMedicationAction()));
      hasAddAction=true;
     }else a.append(different);
    }
@@ -1275,6 +1274,12 @@ function undoDoseButton(row){
 }
 function canAddExtraMedication(){
  return Boolean(state.scheduleAdmin||state.member?.role==="nurse");
+}
+function extraMedicationAction(){
+ const b=button("","pill","icon-button extra-med-action",openExtraMedication);
+ b.append(icon("plus"));
+ b.setAttribute("aria-label","Add medication");b.title="Add one-time medication";
+ return b;
 }
 function openExtraMedication(){
  const dialog=$("record-dialog"),version=state.version,today=now().day;

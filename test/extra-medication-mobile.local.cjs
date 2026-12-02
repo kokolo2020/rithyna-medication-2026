@@ -27,7 +27,11 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
   const [addBox,logBox]=await Promise.all([add.boundingBox(),log.boundingBox()]);
   assert(addBox.width>=44&&addBox.height>=44);
   assert(addBox.x>=logBox.x+logBox.width&&Math.abs(addBox.y-logBox.y)<2);
-  assert(await add.locator('svg').count());
+  assert.deepEqual(await add.locator('use').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),['#pill','#plus']);
+  assert.deepEqual(await log.locator('use').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),['#clock']);
+  assert.equal(await add.innerText(),'');
+  assert.equal(await log.innerText(),'');
+  assert(await regular.getByRole('button',{name:'Given at 14:00'}).isVisible());
   await add.click();
   const d=page.getByRole('dialog');
   assert.equal(await d.locator('#extra-med-date').inputValue(),date);
