@@ -5,6 +5,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
  const browser=await chromium.launch({executablePath:process.env.ICARE_CHROMIUM||'/tmp/icare-chrome',args:['--no-sandbox']});
  try{
  const page=await browser.newPage({viewport:{width:768,height:1024},isMobile:true,hasTouch:true});
+ await page.addInitScript(()=>{delete AbortSignal.timeout;});
  let revoked=false,failed=false,claimed=false,alert=false;
  await page.route('**/.netlify/functions/care-api?*',async route=>{
   const req=route.request(), body=req.postDataJSON(), action=new URL(req.url()).searchParams.get('action');

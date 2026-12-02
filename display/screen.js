@@ -10,9 +10,12 @@ let key=getStored(), snapshot=null, receipt=0, requestSeq=0, seen=null;
 function el(tag,txt,cls){const n=document.createElement(tag);if(txt)n.textContent=txt;if(cls)n.className=cls;return n;}
 function row(a,b,cls){const li=el("li");li.append(el("strong",a),el("span",b,"pill"+(cls?" "+cls:"")));return li;}
 async function api(action,body){
- const res=await fetch("/.netlify/functions/care-api?action="+action,{method:"POST",credentials:"omit",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
- if(!res.ok)throw Object.assign(new Error("Request failed"),{status:res.status});
- return res.json();
+ const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),10000);
+ try{
+  const res=await fetch("/.netlify/functions/care-api?action="+action,{method:"POST",credentials:"omit",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:controller.signal});
+  if(!res.ok)throw Object.assign(new Error("Request failed"),{status:res.status});
+  return await res.json();
+ }finally{clearTimeout(timer);}
 }
 function render(){
  $("clock").textContent=fmtTime.format(new Date());
