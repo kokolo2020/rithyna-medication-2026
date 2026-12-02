@@ -5,7 +5,7 @@ const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
   ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["delete-message-everyone","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["display-manage","POST"], ["display-pair","POST"], ["display-data","POST"], ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
-  ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["undo-dose-confirmation","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
+  ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["undo-dose-confirmation","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["add-extra-medication","POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
 const bangkokDay = (instant) => {
@@ -562,6 +562,22 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         if(r.status===401)return unauthenticated();
         return unavailable();
       }
+      if (action === "add-extra-medication") {
+        if (!liveOwner || !(lookup.scheduleAdmin || (staffEnabled && actor.role==="nurse"))) return forbidden();
+        const {id,date,time,name,amount}=await readBody(request)||{};
+        if (!UUID.test(id||"") || !realDate(date) || !TIME.test(time||"") ||
+          ![name,amount].every(x=>typeof x==="string"&&x.trim().length>0&&Array.from(x.trim()).length<=120))
+          return bodyInvalid("Check the Bangkok date, time, name and amount.");
+        const r=await upstream("/rest/v1/rpc/care_add_one_time_medication",{token,body:{
+          p_id:id,p_day:date,p_time:time,p_name:name.trim(),p_amount:amount.trim()
+        }});
+        if (r.ok && r.data===id) return respond(200,{id,date});
+        if (r.status===401) return unauthenticated();
+        if (r.status===403 || r.data?.code==="42501") return forbidden();
+        if (r.data?.code==="23505") return fail(409,"An identical extra dose is already on the schedule. Check before adding it again.","extra_duplicate");
+        if (r.data?.code==="22023") return bodyInvalid("Check the Bangkok date, time, name and amount.");
+        return unavailable();
+      }
       if (action === "manage") {
         if (!lookup.scheduleAdmin) return forbidden();
         const b=await readBody(request), {change,id,time,label,items}=b||{};
@@ -593,7 +609,7 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         const date = url.searchParams.get("date") ?? bangkokDay(new Date(serverNowMs));
         if (!realDate(date)) return bodyInvalid("Choose a valid schedule date.");
         const query = new URLSearchParams({
-          select:"id,scheduled_time,label,items",
+          select:"id,scheduled_time,label,items"+(liveOwner?",one_time_added_by":""),
           starts_on:"lte." + date,
           or:"(ends_before.is.null,ends_before.gt." + date + ")",
           order:"scheduled_time.asc"
@@ -601,7 +617,7 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         const result = await upstream("/rest/v1/care_slots?" + query, {token});
         if (!result.ok || !Array.isArray(result.data)) return unavailable();
         const slots = result.data.map(row => ({
-          id:row.id, time:String(row.scheduled_time).slice(0,5), label:row.label, items:row.items
+          id:row.id, time:String(row.scheduled_time).slice(0,5), label:row.label, items:row.items,...(row.one_time_added_by?{oneTime:true}:{})
         }));
         return respond(200, {slots, date, serverNowMs});
       }

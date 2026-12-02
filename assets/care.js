@@ -299,7 +299,8 @@ function render(){
  const caption=el("div","",el("h2","",today?"Medication schedule":"Administration log"));
  const actions=el("div","hero-inline",refreshButton());
  if(today)actions.append(button("View today’s progress","history","button",()=>route("progress")));
- if(today&&state.scheduleAdmin)actions.prepend(button("Add note","plus","button primary",()=>route("notes")));
+ if(today&&state.scheduleAdmin)actions.prepend(button("Add note","note","button",()=>route("notes")));
+ if(today&&state.load==="ready"&&canAddExtraMedication())actions.prepend(button("Add medication","plus","button primary",openExtraMedication));
  if(today&&state.scheduleAdmin){
   const alert=button("Alert iPad","shield","button",()=>void alertFamilyDisplay(alert));
   actions.append(alert);
@@ -337,13 +338,13 @@ function render(){
    if(!voided&&!unknown&&!saving&&hasItems){
     if(hm(s.time)){
      const confirm=button("Given at "+hm(s.time),"check","button primary",()=>{
-      if(corrected){if(state.day===day&&now().time>=hm(s.time))openRecord(s,{defaultTime:hm(s.time)});}
+      if(corrected||s.oneTime){if(state.day===day&&now().time>=hm(s.time))openRecord(s,{defaultTime:hm(s.time)});}
       else void confirmAtScheduledTime(s,day);
      });
      confirm.dataset.confirmTime=hm(s.time);a.append(confirm);
     }
-    const different=button("Log different time","clock","button",()=>{if(state.day===day&&(!corrected||now().time>=hm(s.time)))openRecord(s);});
-    if(corrected&&hm(s.time))different.dataset.confirmTime=hm(s.time);
+    const different=button("Log different time","clock","button",()=>{if(state.day===day&&(!(corrected||s.oneTime)||now().time>=hm(s.time)))openRecord(s);});
+    if((corrected||s.oneTime)&&hm(s.time))different.dataset.confirmTime=hm(s.time);
     a.append(different);
    }
    collection.append(el("article","card dose",heading,body,a.childElementCount?a:null));
@@ -1263,6 +1264,58 @@ function undoDoseButton(row){
   dialog.showModal();cancel.focus();
  });
 }
+function canAddExtraMedication(){
+ return Boolean(state.scheduleAdmin||state.member?.role==="nurse");
+}
+function openExtraMedication(){
+ const dialog=$("record-dialog"),version=state.version,today=now().day;
+ if(dialog.open||state.load!=="ready"||!canAddExtraMedication())return;
+ const form=el("form"),title=el("h2","","Add medication");title.id="record-title";
+ const date=input("date","extra-med-date",today),time=input("time","extra-med-time","");
+ const name=input("text","extra-med-name",""),amount=input("text","extra-med-amount","");
+ date.min=today;date.max=state.scheduleAdmin?
+  new Date(Date.parse(today+"T00:00:00Z")+30*86400000).toISOString().slice(0,10):today;
+ if(!state.scheduleAdmin)date.readOnly=true;
+ for(const f of [date,time,name,amount])f.required=true;
+ name.maxLength=amount.maxLength=120;
+ const feedback=el("p","error");feedback.hidden=true;feedback.setAttribute("role","alert");
+ const cancel=button("Cancel",null,"button",()=>dialog.close());
+ const save=el("button","button primary","Add one-time dose");save.type="submit";
+ form.append(title,el("p","muted","This adds a one-time dose only. It does not repeat or record the medication as given."),
+  el("div","fields",label("Date (Bangkok)","calendar",date),label("Time (Bangkok)","clock",time),
+   label("Medication name and strength","pill",name),label("Amount as prescribed","pill",amount)),
+  feedback,el("div","actions",cancel,save));
+ let busy=false,retry=null;
+ dialog.oncancel=e=>{if(busy)e.preventDefault();};
+ dialog.replaceChildren(form);dialog.showModal();time.focus();
+ form.addEventListener("submit",async event=>{
+  event.preventDefault();if(busy||version!==state.version||!canAddExtraMedication())return;
+  if(!name.value.trim()||!amount.value.trim()){
+   feedback.hidden=false;feedback.textContent="Enter the medication name and amount.";return;
+  }
+  const data=retry||{id:crypto.randomUUID(),date:date.value,time:time.value,name:name.value,amount:amount.value};
+  busy=true;cancel.disabled=save.disabled=true;feedback.hidden=true;
+  for(const f of [date,time,name,amount])f.readOnly=true;
+  try{
+   const result=await api("add-extra-medication",{method:"POST",data});
+   if(version!==state.version)return;
+   if(result?.id!==data.id||result?.date!==data.date)throw new ApiError(502);
+   dialog.close();dialog.replaceChildren();
+   say("One-time dose added for "+showDate(data.date)+" at "+data.time+" (Bangkok). Not marked as given.");
+   void loadCare({silent:true});
+  }catch(e){
+   if(version!==state.version)return;
+   if(e.status===401){signout("Your session expired. Sign in again.");return;}
+   retry=e.status===0||e.status>=500?data:null;
+   feedback.hidden=false;feedback.textContent=e.status===403?"Only Papa or the nurse on duty can add extra medication.":
+    e.status===409?"An identical extra dose is already on the schedule. Close this window and refresh.":
+    retry?"The save wasn’t confirmed. Retry the same dose to avoid a duplicate.":"Check the Bangkok date and time, medication name, and amount.";
+   save.textContent=retry?"Retry same dose":"Add one-time dose";
+   if(!retry)for(const f of [date,time,name,amount])f.readOnly=f===date&&!state.scheduleAdmin;
+   if(e.status!==409)save.disabled=false;
+  }finally{busy=false;cancel.disabled=false;}
+ });
+}
 async function showScheduleSettings(){
  const dialog=$("record-dialog");
  if(!state.scheduleAdmin||state.load!=="ready"||dialog.open)return;
@@ -1281,7 +1334,7 @@ async function showScheduleSettings(){
   const result=await api("schedule",{date:tomorrow});
   if(v!==state.version||!dialog.open||wrapper.isConnected===false||wrapper.parentNode&&wrapper.parentNode!==dialog)return;
   if(result.date!==tomorrow)throw new ApiError(502);
-  const future=dataShape(result,"slots");
+  const future=dataShape(result,"slots").filter(s=>!s.oneTime);
   list.replaceChildren();
   if(!future.length)list.append(el("p","muted","No medications scheduled for tomorrow."));
   for(const slot of [...future].sort((a,b)=>hm(a.time).localeCompare(hm(b.time)))){
