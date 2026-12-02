@@ -1,0 +1,97 @@
+"use strict";
+const $=s=>document.getElementById(s), STORAGE="icare.family.display.key.v1", valid=s=>typeof s==="string"&&/^[a-f0-9]{64}$/.test(s);
+const hhmm=s=>typeof s==="string"&&/^([01]\d|2[0-3]):[0-5]\d$/.test(s), dateOK=s=>typeof s==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(s);
+const zone="Asia/Bangkok", fmtDate=new Intl.DateTimeFormat("en-GB",{timeZone:zone,weekday:"short",day:"numeric",month:"short",year:"numeric"});
+const fmtTime=new Intl.DateTimeFormat("en-GB",{timeZone:zone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+const fmtDay=new Intl.DateTimeFormat("en-CA",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"});
+const isoDay=stamp=>{const t=Object.fromEntries(fmtDay.formatToParts(stamp).map(p=>[p.type,p.value]));return t.year+"-"+t.month+"-"+t.day};
+const getStored=()=>{try{return localStorage.getItem(STORAGE)}catch{return null}};
+let key=getStored(), snapshot=null, receipt=0, requestSeq=0, seen=null;
+function el(tag,txt,cls){const n=document.createElement(tag);if(txt)n.textContent=txt;if(cls)n.className=cls;return n;}
+function row(a,b,cls){const li=el("li");li.append(el("strong",a),el("span",b,"pill"+(cls?" "+cls:"")));return li;}
+async function api(action,body){
+ const res=await fetch("/.netlify/functions/care-api?action="+action,{method:"POST",credentials:"omit",cache:"no-store",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+ if(!res.ok)throw Object.assign(new Error("Request failed"),{status:res.status});
+ return res.json();
+}
+function render(){
+ $("clock").textContent=fmtTime.format(new Date());
+ if(!key)return;
+ const now=snapshot?snapshot.serverNowMs+Math.max(0,performance.now()-receipt):Date.now();
+ $("clock").textContent=fmtTime.format(now);$("date").textContent=fmtDate.format(now);
+ if(!snapshot||performance.now()-receipt>45000||isoDay(now)!==snapshot.day){
+  if(snapshot)$("sync").textContent="Status isn’t current. Tap Refresh.";
+  $("papa-alert").hidden=true;
+  $("next").textContent="No live status. Check with the care team.";
+  $("next").classList.add("attention");$("doses").replaceChildren();$("appointments").replaceChildren();return;
+ }
+ const alertTime=Date.parse(snapshot.alertAt||"");
+ $("papa-alert").hidden=!Number.isFinite(alertTime)||alertTime>now||now-alertTime>=600000||snapshot.alertAt===seen;
+ const time=fmtTime.format(now), doses=snapshot.doses.filter(d=>hhmm(d?.time)&&["pending","recorded","check"].includes(d.status));
+ const due=doses.find(d=>d.status==="pending"&&d.time<=time);
+ const upcoming=doses.find(d=>d.status==="pending"&&d.time>time);
+ const minute=s=>Number(s.slice(0,2))*60+Number(s.slice(3));
+ const soon=upcoming&&minute(upcoming.time)-minute(time)<=10;
+ const check=doses.find(d=>d.status==="check");
+ $("next").textContent=due?due.time+" • Not recorded. Check with the care team.":check?check.time+" • Record needs checking.":
+ upcoming?(soon?"Coming up in "+(minute(upcoming.time)-minute(time))+" min • ":"Next scheduled time • ")+upcoming.time:
+ doses.length?"All scheduled doses have been recorded.":"No doses scheduled today.";
+ $("next").classList.toggle("attention",!!(due||soon||check));
+ $("doses").replaceChildren(...(doses.length?doses.map(d=>{
+  const given=d.status==="recorded", stamp=hhmm(d.recordedTime)?(dateOK(d.recordedDay)&&d.recordedDay!==snapshot.day?fmtDate.format(new Date(d.recordedDay+"T00:00:00+07:00"))+" ":"")+d.recordedTime:"";
+  return row(d.time,given?(stamp?"Recorded • "+stamp:"Recorded"):d.status==="check"?"Check with team":d.time<=time?"Not recorded":"Upcoming",given?"good":d.status==="check"||d.time<=time?"wait":"");
+ }):[el("li","Nothing scheduled today.")]));
+ const visits=snapshot.appointments.filter(a=>dateOK(a?.day)&&["pt","ot","appointment"].includes(a.type));
+ const lines=[];let prev;
+ for(const a of visits){
+  if(a.day!==prev){lines.push(el("li",a.day===snapshot.day?"Today":fmtDate.format(new Date(a.day+"T00:00:00+07:00")),"date-line"));prev=a.day;}
+  lines.push(row(({pt:"Physical therapy",ot:"Occupational therapy",appointment:"Appointment"})[a.type]+" · "+(hhmm(a.time)?a.time:"Time pending"),a.done?"Done":"Scheduled",a.done?"good":""));
+ }
+ $("appointments").replaceChildren(...(lines.length?lines:[el("li","No upcoming appointments.")]));
+}
+const scanned=/^#pair=([a-f0-9]{16})$/.exec(location.hash)?.[1];
+if(location.hash.startsWith("#pair="))history.replaceState(null,"",location.pathname+location.search);
+if(scanned&&!valid(key)){
+ $("code").value=scanned;
+ $("pair-status").textContent="Code loaded. Tap Pair iPad to use Safari, or add this page to the Home Screen first and enter the code in the new icon.";
+}
+function showPaired(on){$("pair").hidden=on;$("board").hidden=!on;}
+function disconnect(message){
+ ++requestSeq;key=null;snapshot=null;seen=null;try{localStorage.removeItem(STORAGE);}catch{}
+ $("doses").replaceChildren();$("appointments").replaceChildren();$("date").textContent="";showPaired(false);$("pair-status").textContent=message;
+}
+async function refresh(){
+ if(!valid(key))return;
+ const seq=++requestSeq;
+ try{
+  const data=await api("display-data",{key});if(seq!==requestSeq)return;
+  if(!Number.isFinite(data.serverNowMs)||!dateOK(data.day)||!Array.isArray(data.doses)||!Array.isArray(data.appointments))throw Error("Invalid response");
+  snapshot=data;receipt=performance.now();$("sync").textContent="Live · Updated "+fmtTime.format(data.serverNowMs);
+ }catch(e){
+  if(seq!==requestSeq)return;
+  if(e.status===404){disconnect("This iPad has been unpaired. Ask Papa for a new pairing code.");return;}
+  snapshot=null;$("sync").textContent="Not connected. Tap Refresh.";
+ }
+ render();
+}
+$("pair-button").onclick=async()=>{
+ const code=$("code").value.replace(/[\s-]/g,"").toLowerCase();
+ if(!/^[a-f0-9]{16}$/.test(code)){$("pair-status").textContent="Paste the complete pairing code from Papa.";return;}
+ $("pair-button").disabled=true;
+ try{
+  const data=await api("display-pair",{code});
+  if(!valid(data.key))throw Error("Invalid pairing");
+  try{localStorage.setItem(STORAGE,data.key);}catch{$("pair-status").textContent="This browser can’t save the pairing. Open the installed iCare Display app and use a new code.";return;}
+  key=data.key;$("code").value="";$("sync").textContent="Connecting…";showPaired(true);render();void refresh();
+ }catch(e){$("pair-status").textContent=e.status===404?"That code expired or was used. Ask Papa for a new one.":"Couldn’t connect. Check Wi-Fi, then try again.";}
+ finally{$("pair-button").disabled=false;}
+};
+$("seen").onclick=()=>{seen=snapshot?.alertAt??null;render();};
+$("refresh").onclick=()=>void refresh();
+$("forget").onclick=()=>{if(confirm("Disconnect the Family Display on this iPad?"))disconnect("Disconnected. Ask Papa for a new pairing code to reconnect.");};
+showPaired(valid(key));render();if(valid(key))void refresh();
+setInterval(()=>{render();},30000);
+setInterval(()=>{if(document.visibilityState==="visible")void refresh();},15000);
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){snapshot=null;render();void refresh();}});
+window.addEventListener("online",()=>void refresh());
+window.addEventListener("offline",()=>{snapshot=null;$("sync").textContent="Not connected. Tap Refresh.";render();});

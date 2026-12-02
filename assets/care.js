@@ -300,6 +300,10 @@ function render(){
  const actions=el("div","hero-inline",refreshButton());
  if(today)actions.append(button("View today’s progress","history","button",()=>route("progress")));
  if(today&&state.scheduleAdmin)actions.prepend(button("Add note","plus","button primary",()=>route("notes")));
+ if(today&&state.scheduleAdmin){
+  const alert=button("Alert iPad","shield","button",()=>void alertFamilyDisplay(alert));
+  actions.append(alert);
+ }
  if(today&&state.load==="ready"&&state.scheduleAdmin)
   actions.append(button("Manage schedule","calendar","button",showScheduleSettings));
  if(!today&&state.load==="ready")actions.prepend(button("Log past dose","plus","button primary",()=>openRecord()));
@@ -918,6 +922,9 @@ async function loadDirectory(){
    notices.id="staff-signins";notices.setAttribute("aria-live","polite");list.prepend(el("section","card care-plan-card",el("div","section-head",el("h2","","Nurse sign-in link"),
     button("Share link","person","button",()=>void openStaffLink()))),notices);void staffSignins();
   }
+  list.prepend(el("section","card care-plan-card",el("div","section-head",el("h2","","Family Display"),
+   button("Set up iPad","shield","button",()=>void openFamilyDisplay())),
+   el("p","muted","A read-only screen for medication times, recorded status and appointments.")));
   const old=people.filter(x=>x.archived);
   if(old.length){
    const archived=el("details","card care-plan-card",el("summary","","Removed listings ("+old.length+")"));
@@ -1077,6 +1084,69 @@ function openDirectoryEditor(operation,person,kind){
   }
  });
  dialog.replaceChildren(form);dialog.showModal();if(edit)name.focus();
+}
+let familyAlertBusy=false;
+async function alertFamilyDisplay(control){
+ if(familyAlertBusy||!state.scheduleAdmin||state.member?.role!=="papa")return;
+ const v=state.version;familyAlertBusy=true;control.disabled=true;
+ try{
+  const data=await api("display-manage",{method:"POST",data:{mode:"alert"}});
+  if(v!==state.version)return;
+  if(data?.queued===true)say("Alert sent to the paired iPad. Delivery hasn’t been confirmed.");
+  else if(data?.queued===false)say("No iPad is paired. Set one up in Care Team → Family Display.",true);
+  else throw new ApiError(502);
+ }catch(e){
+  if(v!==state.version)return;
+  if(e.status===401){signout("Your session expired. Sign in again.");return;}
+  say("Couldn’t verify the iPad alert. Contact someone directly if it’s urgent.",true);
+ }finally{familyAlertBusy=false;control.disabled=false;}
+}
+async function openFamilyDisplay(){
+ const dialog=$("record-dialog"),v=state.version;
+ if(dialog.open||!state.scheduleAdmin)return;
+ const title=el("h2","","Family Display");title.id="record-title";
+ const fields=el("div"),status=el("p","muted"),qrBox=el("div");status.setAttribute("role","status");
+ const active=()=>v===state.version&&dialog.open&&dialog.contains(title);
+ const code=input("text","display-setup-code");code.readOnly=true;code.autocomplete="off";
+ const wrap=label("One-time pairing code","shield",code);wrap.hidden=true;
+ const copy=button("Copy code","check","button",async()=>{
+  try{await navigator.clipboard.writeText(code.value);if(active())status.textContent="Code copied. Paste it on the iPad.";}
+  catch{code.select();if(active())status.textContent="Select and copy the displayed code.";}
+ });copy.hidden=true;
+ let busy=false;
+ const make=button("Create pairing code","plus","button primary",()=>void change("pair"));
+ const revoke=button("Disconnect paired iPad","trash","button",()=>{
+  if(window.confirm("Disconnect the iPad and cancel any unused pairing code?"))void change("revoke");
+ });
+ const close=button("Close",null,"button",()=>dialog.close());
+ async function change(mode){
+  if(busy||!active())return;
+  busy=true;make.disabled=revoke.disabled=true;
+  if(mode!=="status"){code.value="";wrap.hidden=copy.hidden=true;qrBox.replaceChildren();}
+  status.textContent="Checking the display…";
+  try{
+   const data=await api("display-manage",{method:"POST",data:{mode}});
+   if(!active())return;
+   if(mode==="pair"){
+    if(!/^[0-9a-f]{16}$/.test(data?.code||""))throw new ApiError(502);
+    code.value=data.code;wrap.hidden=copy.hidden=false;status.textContent="Scan with the iPad Camera within 10 minutes. Pairing a new iPad replaces the old one.";
+    const link=new URL("/display/",location.origin);link.hash="pair="+data.code;
+    try{
+     const qr=await nurseQrCanvas(link.href);
+     qr.setAttribute("aria-label","One-time Family Display pairing QR code");
+     if(active())qrBox.replaceChildren(qr);
+    }catch{if(active())status.textContent="QR couldn’t load. Enter the displayed code on the iPad within 10 minutes.";}
+   }else status.textContent=data.paired?"An iPad is paired.":"No iPad is paired.";
+  }catch(e){
+   if(!active())return;
+   if(e.status===401){signout("Your session expired. Sign in again.");return;}
+   status.textContent="Couldn’t verify the display setting. Try again.";
+  }finally{busy=false;make.disabled=revoke.disabled=false;}
+ }
+ const link=el("a","","Open the Family Display");link.href="/display/";link.target="_blank";link.rel="noopener noreferrer";
+ fields.append(el("p","muted","On the iPad, open the Family Display in Safari and add it to the Home Screen. Open the new icon and enter the one-time code. Or scan the QR for quick Safari setup."),el("p","",link),qrBox,wrap,copy,status,el("div","actions",make,revoke,close));
+ dialog.oncancel=null;dialog.replaceChildren(title,fields);dialog.showModal();
+ dialog.addEventListener("close",()=>{code.value="";qrBox.replaceChildren();},{once:true});void change("status");
 }
 function amendmentAudit(row){
  if(!row.revision)return null;

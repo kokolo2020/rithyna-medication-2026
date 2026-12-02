@@ -4,7 +4,7 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
   ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["delete-message-everyone","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
-  ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
+  ["display-manage","POST"], ["display-pair","POST"], ["display-data","POST"], ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["undo-dose-confirmation","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
@@ -150,6 +150,14 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
     const bodyInvalid = error => fail(400, error, "invalid_request");
 
     try {
+      if(action==="display-pair"||action==="display-data"){
+        if(!liveOwner)return forbidden();
+        const b=await readBody(request,256), pairing=action==="display-pair", secret=pairing?b?.code:b?.key;
+        if(typeof secret!=="string"||!(pairing?/^[0-9a-f]{16}$/:/^[0-9a-f]{64}$/).test(secret))return bodyInvalid("Check pairing.");
+        const result=await upstream("/rest/v1/rpc/"+(pairing?"care_display_pair":"care_display_data"),{body:pairing?{p_code:secret}:{p_key:secret}});
+        if(!result.ok)return unavailable();
+        return result.data?respond(200,result.data):fail(404,"The pairing is not active.","display_not_paired");
+      }
       if(action==="therapist-message"){
         if(!staffEnabled||!liveOwner)return unavailable();
         const b=await readBody(request);
@@ -215,6 +223,14 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       if (lookup.error) return lookup.error;
       const actor = lookup.actor;
 
+      if(action==="display-manage"){
+        if(!liveOwner||!lookup.scheduleAdmin||actor.role!=="papa")return forbidden();
+        const b=await readBody(request,256);
+        if(!["pair","revoke","status","alert"].includes(b?.mode))return bodyInvalid("Choose a display action.");
+        const result=await upstream("/rest/v1/rpc/care_display_manage",{token,body:{p_action:b.mode}});
+        if(result.status===403||result.data?.code==="42501")return forbidden();
+        return result.ok&&result.data?respond(200,result.data):unavailable();
+      }
       if (action === "session") return respond(200, {member:actor,...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),
         ...(amendmentsEnabled&&lookup.scheduleAdmin?{amendmentsEnabled:true}:{}),
         ...(staffEnabled&&lookup.scheduleAdmin?{staffPinAdmin:true}:{}),
