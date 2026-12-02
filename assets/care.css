@@ -349,3 +349,13 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .calendar-plan-status .plan-hours{white-space:nowrap}
 .calendar-plan-status .calendar-mark-done{min-height:44px}
 .calendar-plan-status .calendar-mark-done[hidden]{display:none}
+
+/* Keep the one-time add button beside its related dose action, including on narrow phones. */
+.extra-med-group{display:flex;gap:6px;align-items:stretch;min-width:0}
+.extra-med-group .button{white-space:normal;line-height:1.18;text-align:center}
+.extra-med-action{flex:0 0 44px;width:44px;color:var(--accent,#40316c)}
+.extra-med-action:hover{border-color:currentColor}
+@media(max-width:600px){
+ .dose .actions.with-extra-med{grid-template-columns:minmax(0,1fr) minmax(0,1.3fr)}
+ .extra-med-group .button{padding-inline:5px}
+}

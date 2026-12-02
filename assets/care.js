@@ -300,7 +300,6 @@ function render(){
  const actions=el("div","hero-inline",refreshButton());
  if(today)actions.append(button("View today’s progress","history","button",()=>route("progress")));
  if(today&&state.scheduleAdmin)actions.prepend(button("Add note","note","button",()=>route("notes")));
- if(today&&state.load==="ready"&&canAddExtraMedication())actions.prepend(button("Add medication","plus","button primary",openExtraMedication));
  if(today&&state.scheduleAdmin){
   const alert=button("Alert iPad","shield","button",()=>void alertFamilyDisplay(alert));
   actions.append(alert);
@@ -318,10 +317,13 @@ function render(){
  if(state.load==="loading"){root.append(empty("Loading care workspace","Retrieving the schedule and records.","clock"));syncClock();return;}
  if(state.load!=="ready"){root.append(empty("Care information couldn’t load","No new record can be made until the schedule and history load. "+emptyMessage,"shield"));syncClock();return;}
  if(today){
-  if(!state.slots.length){root.append(empty("No medications scheduled","There are no schedule entries for this date."));syncClock();return;}
+  const canAdd=canAddExtraMedication();
+  const addFallback=()=>{if(canAdd)actions.prepend(button("Add medication","plus","button",openExtraMedication));};
+  if(!state.slots.length){addFallback();root.append(empty("No medications scheduled","There are no schedule entries for this date."));syncClock();return;}
   const pending=state.slots.filter(s=>{const row=recorded(s.id,state.day);return !row||row.voided;});
-  if(!pending.length){root.append(empty("No doses left to record today","Confirmed doses are in Records.","check"));syncClock();return;}
+  if(!pending.length){addFallback();root.append(empty("No doses left to record today","Confirmed doses are in Records.","check"));syncClock();return;}
   const collection=el("div","doses");
+  let hasAddAction=false;
   for(const s of pending.sort((a,b)=>hm(a.time).localeCompare(hm(b.time)))){
    const day=state.day,key=requestKey(s.id,day);
    const voided=recorded(s.id,day)?.voided===true, corrected=!voided&&reopened(s.id,day);
@@ -345,10 +347,17 @@ function render(){
     }
     const different=button("Log different time","clock","button",()=>{if(state.day===day&&(!(corrected||s.oneTime)||now().time>=hm(s.time)))openRecord(s);});
     if((corrected||s.oneTime)&&hm(s.time))different.dataset.confirmTime=hm(s.time);
-    a.append(different);
+    if(canAdd){
+     const add=button("","plus","icon-button extra-med-action",openExtraMedication);
+     add.setAttribute("aria-label","Add medication");add.title="Add one-time medication";
+     a.classList.add("with-extra-med");
+     a.append(el("div","extra-med-group",different,add));
+     hasAddAction=true;
+    }else a.append(different);
    }
    collection.append(el("article","card dose",heading,body,a.childElementCount?a:null));
   }
+  if(!hasAddAction)addFallback();
   root.append(collection);
  } else {
   if(!state.rows.length){root.append(empty("No medication records yet","Confirmed entries will appear here.","history"));syncClock();return;}
