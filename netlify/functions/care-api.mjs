@@ -3,7 +3,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
-  ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["delete-message-everyone","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
+  ["blood-test-history","GET"], ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["delete-message-everyone","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["display-manage","POST"], ["display-pair","POST"], ["display-data","POST"], ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["undo-dose-confirmation","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["add-extra-medication","POST"], ["remove-extra-medication","POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
@@ -222,6 +222,13 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       const lookup = await getActor(token);
       if (lookup.error) return lookup.error;
       const actor = lookup.actor;
+
+      if(action==="blood-test-history"){
+        if(!liveOwner||!lookup.scheduleAdmin||actor.role!=="papa"||actor.id!==liveOwner.id)return forbidden();
+        const result=await upstream("/rest/v1/care_blood_test_months?select=report_month&order=report_month.desc",{token});
+        if(!result.ok||!Array.isArray(result.data)||result.data.some(row=>typeof row?.report_month!=="string"||!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(row.report_month)))return unavailable();
+        return respond(200,{months:result.data.map(row=>row.report_month)});
+      }
 
       if(action==="display-manage"){
         if(!liveOwner||!lookup.scheduleAdmin||actor.role!=="papa")return forbidden();

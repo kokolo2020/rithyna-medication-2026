@@ -275,6 +275,29 @@ function dayProgress(){
   entries.length?body:null,noteProblem,noteLoading,noEntries);
 }
 
+async function showBloodTestHistory(){
+ const token=state.token,version=state.version;
+ if(!token||!state.scheduleAdmin||state.member?.role!=="papa")return;
+ const dialog=$("record-dialog");
+ if(dialog.open)return;
+ const list=el("div","","Loading report months…");
+ const close=button("Close",null,"button",()=>dialog.close());
+ const title=el("h2","","Blood test history");title.id="record-title";
+ dialog.replaceChildren(title,el("p","muted","Historical reports · month and year only"),list,close);
+ dialog.addEventListener("close",()=>list.replaceChildren(),{once:true});
+ dialog.showModal();
+ try{
+  const {months}=await api("blood-test-history");
+  if(!dialog.open||!list.isConnected||state.version!==version||state.token!==token)return;
+  if(!Array.isArray(months)||months.some(m=>typeof m!=="string"||!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(m)))throw new ApiError(502);
+  const fmt=new Intl.DateTimeFormat("en",{month:"long",year:"numeric",timeZone:"UTC"});
+  list.replaceChildren(months.length?el("ul","",...months.map(m=>el("li","",fmt.format(new Date(m+"-01T00:00:00Z"))))):el("p","muted","No report months saved yet."));
+ }catch(e){
+  if(!dialog.open||!list.isConnected||state.version!==version||state.token!==token)return;
+  if(e.status===401){dialog.close();signout("Please sign in again.");return;}
+  list.textContent="Report months couldn’t load. Close this panel and try again.";
+ }
+}
 function render(){
  if(!state.member)return;
  for(const n of document.querySelectorAll("[data-route]")){
@@ -306,6 +329,7 @@ function render(){
  }
  if(today&&state.load==="ready"&&state.scheduleAdmin)
   actions.append(button("Manage schedule","calendar","button",showScheduleSettings));
+ if(!today&&state.scheduleAdmin&&state.member.role==="papa")actions.append(button("Blood test history","calendar","button",showBloodTestHistory));
  if(!today&&state.load==="ready")actions.prepend(button("Log past dose","plus","button primary",()=>openRecord()));
  const nurseToday=today&&state.member.role==="nurse";
  const section=el("div",nurseToday?"section-head nurse-medication-heading":"section-head",caption,actions);
