@@ -363,3 +363,24 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .extra-remove-action{color:var(--danger,#a63245);flex:0 0 44px}
 .dose .actions.with-extra-remove{display:flex;justify-content:flex-start}
 .dose .actions.with-extra-remove .extra-med-group{flex:0 0 auto}
+
+/* Recognizable color accents without changing the meaning of the controls. */
+:where(#session-nav, #workspace, #sidebar, #mobile-nav) button:not(.primary):not(:disabled) > .icon > use[href="#sun"]{color:#a44c00}
+:where(#workspace, #sidebar, #mobile-nav) button:not(.primary):not(:disabled) > .icon > use[href="#history"]{color:#5846a4}
+:where(#workspace, #sidebar, #mobile-nav) button:not(.primary):not(:disabled) > .icon > use[href="#note"]{color:#a45608}
+:where(#workspace, #sidebar, #mobile-nav) button:not(.primary):not(:disabled) > .icon > use[href="#calendar"]{color:#08644f}
+:where(#workspace, #sidebar, #mobile-nav) button:not(.primary):not(:disabled) > .icon > use[href="#person"]{color:#8e3265}
+#workspace .hero-inline button:not(:disabled) > .icon > use[href="#refresh"]{color:#006f77}
+#workspace .hero-inline button:not(:disabled) > .icon > use[href="#shield"]{color:#a91d42}
+#session-nav .message-nav:not(:disabled) > .icon > use{color:#2156a2}
+#session-nav button:not(:disabled) > .icon > use[href="#logout"]{color:#5f5872}
+
+.icon-button.time-log-action:not(:disabled){color:#2358a2;background:#edf4ff;border-color:#c5d9f4}
+.icon-button.extra-med-action:not(:disabled){color:#7643a5;background:#f4ebfb;border-color:#d9c5ec}
+.icon-button.extra-med-action:not(:disabled) > .icon:last-child{color:#0c6a55}
+.icon-button.extra-remove-action:not(:disabled){color:#a32142;background:#fff0f2;border-color:#f0c7d1}
+.dose .actions .primary:not(:disabled) > .icon > use[href="#check"]{color:#c5f8dd}
+@media(forced-colors:active){
+ :where(#session-nav, #workspace, #sidebar, #mobile-nav) button .icon use{color:ButtonText!important}
+ .dose .actions .primary:not(:disabled) > .icon > use[href="#check"]{color:ButtonText}
+}
