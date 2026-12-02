@@ -400,10 +400,10 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       }
       if(action==="nurse-cartoon"){
         if(!liveOwner||!staffEnabled||actor.role!=="nurse")return forbidden();
-        const result=await upstream("/rest/v1/care_nurse_cartoons?select=jpeg&limit=1",{token});
+        const result=await upstream("/rest/v1/rpc/care_own_nurse_profile_photo",{token,body:{}});
         if(result.status===401)return unauthenticated();
-        if(!result.ok||!Array.isArray(result.data))return unavailable();
-        return respond(200,{jpeg:result.data[0]?.jpeg??null});
+        if(!result.ok||!(result.data===null||(typeof result.data==="string"&&result.data.length<=24000&&validMessageJpeg(result.data))))return unavailable();
+        return respond(200,{jpeg:result.data});
       }
       if(["appointments","save-appointment","complete-appointment"].includes(action)){
         if(!liveOwner||(!lookup.scheduleAdmin&&(!staffEnabled||actor.role!=="nurse")))return forbidden();

@@ -74,6 +74,24 @@ await who(disabled,staff);assert.deepEqual(await pics(),[]);
 await who(null,{},'anon');await assert.rejects(pics,/permission denied/);
 console.log('SQL: same-team active staff only; shift, anonymous, archived, cross-team, ownership, soft cancellation and Papa override all passed.');
 
+await db.exec(`RESET ROLE;
+ ALTER TABLE public.care_directory ADD COLUMN name text;
+ UPDATE public.care_directory SET name=' Nurse Example ' WHERE id='${uuid(1)}';
+ UPDATE public.care_directory SET name='Second Nurse' WHERE id='${uuid(2)}';
+ CREATE TABLE public.care_calendar_portraits(team_id uuid,nurse_key text,jpeg text,primary key(team_id,nurse_key));
+ INSERT INTO care_calendar_portraits VALUES
+ ('${a}','nurse example','uploaded'),('${b}','nurse example','different team');
+`);
+await db.exec(await readFile('supabase/migrations/20261202150000_icare_nurse_profile_photo.sql','utf8'));
+const own=async()=>(await select('select public.care_own_nurse_profile_photo() as jpeg'))[0].jpeg;
+await who(nurse,staff);assert.equal(await own(),'uploaded');
+await who(other,staff);assert.equal(await own(),'/9j/BBBBBBBBBBBBBB==');
+await who(outsider,staff);assert.equal(await own(),null);
+await who(disabled,staff);assert.equal(await own(),null);
+await who(papa,admin);assert.equal(await own(),null);
+await who(null,{},'anon');await assert.rejects(own,/permission denied/);
+console.log('Nurse portrait: current upload, private team scope and original cartoon fallback passed.');
+
 await db.exec('RESET ROLE');
 await db.exec(await readFile('supabase/migrations/20261201010000_icare_appointment_completion.sql','utf8'));
 const ids={past:uuid(9),untimed:'01000000-0000-4000-8000-000000000000',range:'02000000-0000-4000-8000-000000000000',other:'03000000-0000-4000-8000-000000000000'};

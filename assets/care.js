@@ -33,7 +33,7 @@ if(themePicker){
  });
 }
 const state = {
-  token:null, member:null, nurseCartoon:null, appointmentsEnabled:false, appointments:[], appointmentStatus:"idle", appointmentRead:0, appointmentMore:false, staffPinAdmin:false, messagesEnabled:false, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, calendarDay:"", calendarLoading:false, teamRead:0, route:"today",
+  token:null, member:null, nurseCartoon:null, nursePhotoRead:0, appointmentsEnabled:false, appointments:[], appointmentStatus:"idle", appointmentRead:0, appointmentMore:false, staffPinAdmin:false, messagesEnabled:false, scheduleAdmin:false, amendmentsEnabled:false, members:[], slots:[], rows:[], historyOpenDays:null, progressOrder:"scheduled", calendarMonth:"", calendarSelected:"", calendarRead:0, calendarDay:"", calendarLoading:false, teamRead:0, route:"today",
   load:"idle", notes:[], noteStatus:"idle", noteDraft:"", noteMedName:"", noteMedAmount:"", noteMedOpen:false, noteWhen:null, noteRetry:null, notePhotos:[], noteChoosing:false, noteBusy:false, noteRead:0, day:"", version:0, read:0, collapsed:false, uncertain:new Set(), confirming:new Set()
 };
 const tz = "Asia/Bangkok";
@@ -218,7 +218,7 @@ function syncClock(){
  }
 }
 function refreshButton(){
- return button("Refresh","refresh","button",()=>{say();void loadCare();if(state.route==="today")void loadAppointments();});
+ return button("Refresh","refresh","button",()=>{say();void loadCare();if(state.route==="today"){void loadAppointments();void loadNurseCartoon();}});
 }
 function dayProgress(){
  const total=state.slots.length;
@@ -572,13 +572,14 @@ function nurseSchedulePortrait(){
 }
 async function loadNurseCartoon(){
  if(!state.appointmentsEnabled||state.member?.role!=="nurse")return;
- const v=state.version;
+ const v=state.version,read=++state.nursePhotoRead;
  try{
   const {jpeg}=await api("nurse-cartoon");
-  if(v!==state.version||typeof jpeg!=="string"||jpeg.length>24000||!/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(jpeg))return;
+  if(v!==state.version||read!==state.nursePhotoRead||!(jpeg===null||(typeof jpeg==="string"&&jpeg.length<=24000&&/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(jpeg))))return;
+  if(jpeg===state.nurseCartoon)return;
   state.nurseCartoon=jpeg;
   const heading=$("workspace").querySelector(".nurse-medication-heading");
-  if(heading&&!heading.querySelector(".schedule-portrait"))heading.append(nurseSchedulePortrait());
+  if(heading){heading.querySelector(".schedule-portrait")?.remove();if(jpeg)heading.append(nurseSchedulePortrait());}
  }catch{/* An optional portrait must not block sign-in. */}
 }
 function appointmentWhen(a){
@@ -823,7 +824,7 @@ function openCalendarPhoto(name,hasPhoto,person){
   }finally{busy=false;save.disabled=false;}
  };
  const remove=hasPhoto?button("Remove photo","trash","button",()=>void change(true)):null;
- const form=el("form","",title,el("p","",name),el("p","muted",person?"Private photo. It appears beside this therapist in Papa’s Care Team.":"Private photo. It appears in Care Team and on calendar shifts with this nurse name."),
+ const form=el("form","",title,el("p","",name),el("p","muted",person?"Private photo. It appears beside this therapist in Papa’s Care Team.":"Private photo. It appears in Care Team, on the calendar, and on that nurse’s own screen."),
   label("Choose photo","person",file),error,el("div","actions",cancel,remove,save));
  form.addEventListener("submit",e=>{e.preventDefault();void change(false);});
  dialog.replaceChildren(form);dialog.showModal();
@@ -1974,6 +1975,7 @@ document.addEventListener("visibilitychange",()=>{
   if(state.route==="calendar"&&!state.calendarLoading&&!$("record-dialog").open&&!$("workspace").querySelector(".calendar-mark-done:disabled"))void loadCalendar();
   void loadCare();
   if(["today","appointments"].includes(state.route))void loadAppointments();
+  if(state.route==="today")void loadNurseCartoon();
   if(state.messagesEnabled&&["messages","today"].includes(state.route))void loadMessages();
  }
 });
