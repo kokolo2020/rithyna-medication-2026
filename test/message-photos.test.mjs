@@ -14,6 +14,7 @@ test('only Papa can send a photo, photo-only works, read access stays delegated 
    if(path.endsWith('/care_members'))return Response.json([{user_id:uid,display_name:'Fictional',role:uid===papa?'papa':'nurse'}]);
    if(path.endsWith('/care_has_active_pin_account'))return Response.json(!disabled);
    if(path.endsWith('/care_send_message_photo')||path.endsWith('/care_message_send')){sent.push({path,token,body});return Response.json(true);}
+   if(path.endsWith('/care_message_delete_team_message')){assert.equal(token,'papa');assert.deepEqual(body,{p_kind:'nurse',p_sender:target,p_message:id});return Response.json(true);}
    if(path.endsWith('/care_message_delete_everyone')){assert.equal(token,'papa');assert.deepEqual(body,{p_message:id});deleted=true;return Response.json(true);}
    if(path.endsWith('/care_message_box_with_photos'))return Response.json({messages:uid===other||deleted?[]:[{id,has_photo:true}],nurses:[]});
    if(path.endsWith('/care_message_photo')){assert.deepEqual(body,{p_sender:papa,p_id:id});return Response.json(uid===other||deleted?null:jpeg);}
@@ -43,7 +44,10 @@ test('only Papa can send a photo, photo-only works, read access stays delegated 
  assert.equal((await api('delete-message-everyone',null,{message:id})).status,401);
  assert.equal((await api('delete-message-everyone','target',{message:id})).status,403);
  assert.equal((await api('delete-message-everyone','papa',{message:'not-id'})).status,400);
- assert.deepEqual(await (await api('delete-message-everyone','papa',{message:id,sender:other})).json(),{deleted:true});
+ assert.equal((await api('delete-message-everyone','papa',{message:id,sender:other})).status,400);
+ assert.equal((await api('delete-message-everyone','target',{message:id,sender:target,kind:'nurse'})).status,403);
+ assert.deepEqual(await (await api('delete-message-everyone','papa',{message:id,sender:target,kind:'nurse'})).json(),{deleted:true});
+ assert.deepEqual(await (await api('delete-message-everyone','papa',{message:id})).json(),{deleted:true});
  assert.deepEqual(await (await api('message-box','target')).json(),{messages:[],nurses:[]});
  assert.equal((await api('message-photo','target',read)).status,404);
  disabled=true;assert.equal((await api('message-photo','target',read)).status,403);

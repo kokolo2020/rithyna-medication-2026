@@ -257,7 +257,12 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
           if(!lookup.scheduleAdmin||actor.role!=="papa")return forbidden();
           const b=await readBody(request);
           if(typeof b?.message!=="string"||!UUID.test(b.message))return bodyInvalid("Select a message to delete.");
-          endpoint="care_message_delete_everyone";body={p_message:b.message};
+          if(b.kind===undefined&&b.sender===undefined){endpoint="care_message_delete_everyone";body={p_message:b.message};}
+          else{
+            if(typeof b.sender!=="string"||!UUID.test(b.sender)||!["papa","nurse","pt","ot"].includes(b.kind))
+              return bodyInvalid("Select a message to delete.");
+            endpoint="care_message_delete_team_message";body={p_kind:b.kind,p_sender:b.sender,p_message:b.message};
+          }
         }
         if(action==="therapist-link"){
           if(!lookup.scheduleAdmin)return forbidden();
@@ -277,7 +282,7 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         if(action==="send-message"||action==="respond-message")
           return result.data===true?respond(200,{sent:true}):fail(409,"The message wasn’t accepted. Refresh and check the recipient.","message_conflict");
         if(action==="delete-message-everyone")
-          return result.data===true?respond(200,{deleted:true}):fail(404,"This sent message isn’t available.","message_unavailable");
+          return result.data===true?respond(200,{deleted:true}):fail(404,"This message isn’t available.","message_unavailable");
         if(action==="dismiss-message")
           return result.data===true?respond(200,{dismissed:true}):fail(404,"This message isn’t available.","message_unavailable");
         if(action==="therapist-link")
