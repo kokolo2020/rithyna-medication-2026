@@ -17,6 +17,59 @@ async function api(action,body){
   return await res.json();
  }finally{clearTimeout(timer);}
 }
+let audio=null, ringing=null, repeat=null, tones=new Set();
+function stopSound(){
+ if(repeat!==null)clearTimeout(repeat);
+ repeat=null;ringing=null;
+ for(const node of tones){try{node.stop();}catch{}}
+ tones.clear();
+}
+function audibleAlert(){
+ if(document.visibilityState!=="visible" || !snapshot || performance.now()-receipt>45000)return null;
+ const now=snapshot.serverNowMs+Math.max(0,performance.now()-receipt), instant=Date.parse(snapshot.alertAt||"");
+ return isoDay(now)===snapshot.day&&Number.isFinite(instant)&&instant<=now&&now-instant<600000&&snapshot.alertAt!==seen?snapshot.alertAt:null;
+}
+function chime(){
+ if(audio?.state!=="running")return;
+ [660,880,660].forEach((hz,index)=>{
+  const osc=audio.createOscillator(),level=audio.createGain(),t=audio.currentTime+index*.24;
+  osc.type="sine";osc.frequency.value=hz;
+  level.gain.setValueAtTime(.001,t);level.gain.exponentialRampToValueAtTime(.22,t+.035);
+  level.gain.exponentialRampToValueAtTime(.001,t+.21);
+  osc.connect(level);level.connect(audio.destination);tones.add(osc);
+  osc.onended=()=>{osc.disconnect();level.disconnect();tones.delete(osc);};
+  osc.start(t);osc.stop(t+.23);
+ });
+}
+function syncAlertSound(){
+ const id=audibleAlert();
+ if(!id||audio?.state!=="running"){if(ringing)stopSound();return;}
+ if(ringing===id)return;
+ stopSound();ringing=id;
+ const ring=()=>{
+  if(audibleAlert()!==id||audio?.state!=="running"){stopSound();return;}
+  chime();repeat=setTimeout(ring,12000);
+ };
+ ring();
+}
+function soundStatus(){
+ const n=$("sound-status");if(!n)return;
+ n.textContent=audio?.state==="running"?"Chime enabled while this display is open.":"Tap Test sound to enable the chime while this display is open.";
+}
+$("test-sound")?.addEventListener("click",async()=>{
+ try{
+  const Context=window.AudioContext||window.webkitAudioContext;
+  if(!Context)throw Error("No audio");
+  if(!audio){
+   audio=new Context();
+   audio.onstatechange=()=>{soundStatus();syncAlertSound();};
+  }
+  await audio.resume();
+  if(audio.state!=="running")throw Error("Audio still paused");
+  if(ringing||!audibleAlert())chime();
+  syncAlertSound();soundStatus();
+ }catch{$("sound-status").textContent="Sound didn’t start. Check the iPad volume, then tap Test sound again.";}
+});
 function render(){
  $("clock").textContent=fmtTime.format(new Date());
  if(!key)return;
@@ -24,12 +77,13 @@ function render(){
  $("clock").textContent=fmtTime.format(now);$("date").textContent=fmtDate.format(now);
  if(!snapshot||performance.now()-receipt>45000||isoDay(now)!==snapshot.day){
   if(snapshot)$("sync").textContent="Status isn’t current. Tap Refresh.";
-  $("papa-alert").hidden=true;
+  $("papa-alert").hidden=true;syncAlertSound();
   $("next").textContent="No live status. Check with the care team.";
   $("next").classList.add("attention");$("doses").replaceChildren();$("appointments").replaceChildren();return;
  }
  const alertTime=Date.parse(snapshot.alertAt||"");
  $("papa-alert").hidden=!Number.isFinite(alertTime)||alertTime>now||now-alertTime>=600000||snapshot.alertAt===seen;
+ syncAlertSound();
  const time=fmtTime.format(now), doses=snapshot.doses.filter(d=>hhmm(d?.time)&&["pending","recorded","check"].includes(d.status));
  const due=doses.find(d=>d.status==="pending"&&d.time<=time);
  const upcoming=doses.find(d=>d.status==="pending"&&d.time>time);
@@ -60,7 +114,7 @@ if(scanned&&!valid(key)){
 }
 function showPaired(on){$("pair").hidden=on;$("board").hidden=!on;}
 function disconnect(message){
- ++requestSeq;key=null;snapshot=null;seen=null;try{localStorage.removeItem(STORAGE);}catch{}
+ ++requestSeq;key=null;snapshot=null;seen=null;stopSound();try{localStorage.removeItem(STORAGE);}catch{}
  $("doses").replaceChildren();$("appointments").replaceChildren();$("date").textContent="";showPaired(false);$("pair-status").textContent=message;
 }
 async function refresh(){
@@ -82,6 +136,9 @@ $("pair-button").onclick=async()=>{
  if(!/^[a-f0-9]{16}$/.test(code)){$("pair-status").textContent="Paste the complete pairing code from Papa.";return;}
  $("pair-button").disabled=true;
  try{
+  try{
+   const probe=STORAGE+".probe";localStorage.setItem(probe,"1");localStorage.removeItem(probe);
+  }catch{$("pair-status").textContent="This browser can’t save the pairing. Open iCare Display in Safari or from the Home Screen.";return;}
   const data=await api("display-pair",{code});
   if(!valid(data.key))throw Error("Invalid pairing");
   try{localStorage.setItem(STORAGE,data.key);}catch{$("pair-status").textContent="This browser can’t save the pairing. Open the installed iCare Display app and use a new code.";return;}
@@ -95,6 +152,6 @@ $("forget").onclick=()=>{if(confirm("Disconnect the Family Display on this iPad?
 showPaired(valid(key));render();if(valid(key))void refresh();
 setInterval(()=>{render();},30000);
 setInterval(()=>{if(document.visibilityState==="visible")void refresh();},15000);
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){snapshot=null;render();void refresh();}});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){snapshot=null;render();void refresh();}else stopSound();});
 window.addEventListener("online",()=>void refresh());
 window.addEventListener("offline",()=>{snapshot=null;$("sync").textContent="Not connected. Tap Refresh.";render();});

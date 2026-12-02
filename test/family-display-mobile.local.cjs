@@ -6,6 +6,8 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
  try{
  const page=await browser.newPage({viewport:{width:768,height:1024},isMobile:true,hasTouch:true});
  await page.addInitScript(()=>{delete AbortSignal.timeout;});
+ await page.clock.install();
+ await page.addInitScript(()=>{window.chimes=0;window.AudioContext=class {constructor(){this.state='suspended';this.currentTime=0;this.destination={};}async resume(){this.state='running';}createOscillator(){return {frequency:{},connect(){},start(){window.chimes++;},stop(){}};}createGain(){return {gain:{setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};}};});
  let revoked=false,failed=false,claimed=false,alert=false;
  await page.route('**/.netlify/functions/care-api?*',async route=>{
   const req=route.request(), body=req.postDataJSON(), action=new URL(req.url()).searchParams.get('action');
@@ -22,9 +24,12 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
  assert.equal(await page.getByText('NOT VISIBLE').count(),0);assert.equal(await page.getByRole('button',{name:/Confirm|Edit|Delete/}).count(),0);
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await page.reload();await page.getByText('Recorded • 09:03').waitFor();
+ await page.getByRole('button',{name:'Test sound'}).click();await page.getByText('Chime enabled while this display is open.').waitFor();assert.equal(await page.evaluate(()=>chimes),3);
  alert=true;await page.getByRole('button',{name:'Refresh'}).click();
  const notice=page.getByText('Papa requests your attention');await notice.waitFor();
- await page.getByRole('button',{name:'Dismiss on iPad'}).click();assert.equal(await notice.isVisible(),false);
+ assert.equal(await page.evaluate(()=>chimes),6);await page.clock.fastForward(12500);assert.equal(await page.evaluate(()=>chimes),9);
+ await page.getByRole('button',{name:'Acknowledge on iPad'}).click();assert.equal(await notice.isVisible(),false);
+ await page.clock.fastForward(12500);assert.equal(await page.evaluate(()=>chimes),9);
  failed=true;
  await page.getByRole('button',{name:'Refresh'}).click();await page.getByText('No live status. Check with the care team.').waitFor();
  assert.equal(await page.getByText('Recorded • 09:03').count(),0);failed=false;revoked=true;

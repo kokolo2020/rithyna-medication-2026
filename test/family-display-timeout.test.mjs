@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 test('Family Display request times out during JSON parsing without AbortSignal.timeout',async()=>{
  const js=await readFile(new URL('../display/screen.js',import.meta.url),'utf8');
- const apiCode=js.slice(js.indexOf('async function api('),js.indexOf('function render('));
+ const apiCode=js.slice(js.indexOf('async function api('),js.indexOf('let audio='));
  let fire,cleared=false,observed;
  const api=vm.runInNewContext(apiCode+'\napi',{
   AbortController,

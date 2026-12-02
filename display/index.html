@@ -8,8 +8,9 @@
 <header class="hero"><div><div class="eyebrow">iCare · Read only</div><h1>Family Display</h1><p id="date"></p></div><div class="clock"><small>Bangkok time</small><strong id="clock">--:--</strong></div></header>
 <section id="pair" class="panel" aria-labelledby="pair-title"><h2 id="pair-title">Pair this iPad</h2><p>On Papa’s phone: iCare → Care Team → Family Display → Create pairing code. Enter the 16-character code here. Keep it private.</p><label for="code">Pairing code</label><div class="controls"><input id="code" type="password" autocomplete="off" spellcheck="false" maxlength="23"><button id="pair-button" type="button">Pair iPad</button></div><p aria-live="polite" id="pair-status"></p></section>
 <section id="board" hidden>
-<div class="topbar"><p id="sync" role="status"></p><button type="button" id="refresh">Refresh</button></div>
-<section hidden class="attention-banner" id="papa-alert" role="alert"><strong>Papa requests your attention</strong><p>Please check in with Papa or the care team.</p><button id="seen" type="button">Dismiss on iPad</button></section>
+<div class="topbar"><p id="sync" role="status"></p><div class="top-actions"><button type="button" id="test-sound">Test sound</button><button type="button" id="refresh">Refresh</button></div></div>
+<p id="sound-status" class="soft" role="status">Tap Test sound to enable the chime while this display is open.</p>
+<section hidden class="attention-banner" id="papa-alert" role="alert"><span class="alert-label">Attention</span><strong>Papa requests your attention</strong><p>Please check in with Papa or the care team.</p><button id="seen" type="button">Acknowledge on iPad</button></section>
 <section class="notice" id="next" aria-live="polite"></section>
 <div class="grid"><section class="panel"><h2>Today’s medication</h2><ul id="doses"></ul></section>
 <section class="panel"><h2>Appointment calendar</h2><p class="soft">Today and the next 30 days</p><ul id="appointments"></ul></section></div>
