@@ -70,7 +70,9 @@ const tile=(ic,theme="purple")=>el("span","tile "+theme,icon(ic));
 const label=(name,ic,input)=>{const l=el("label","",icon(ic),name);l.htmlFor=input.id;return el("div","field",l,input);};
 const input=(type,id,value="")=>{const e=el("input");e.id=id;e.type=type;e.value=value;return e;};
 const requestKey=(slotId,day)=>String(slotId)+"/"+day;
-const recorded=(slotId,day)=>state.rows.find(e=>String(e.slotId)===String(slotId)&&e.scheduledDate===day);
+const belongsToSlot=(e,slotId,day)=>String(e.slotId)===String(slotId)&&e.scheduledDate===day;
+const recorded=(slotId,day)=>state.rows.find(e=>belongsToSlot(e,slotId,day)&&!(e.voided&&e.enteredInError));
+const reopened=(slotId,day)=>state.rows.some(e=>belongsToSlot(e,slotId,day)&&e.voided&&e.enteredInError);
 function say(message="",problem=false) {
  const n=$("notice");n.className="notice"+(problem?" problem":"");n.textContent=message;n.hidden=!message;
 }
@@ -168,7 +170,7 @@ async function loadCare({silent=false}={}){
   if($("record-dialog").open)for(const id of ["scheduled-date","actual-date"]){
    const field=$(id);if(field)field.max=date;
   }
-  for(const row of state.rows)state.uncertain.delete(requestKey(row.slotId,row.scheduledDate));
+  for(const row of state.rows)if(!row.enteredInError)state.uncertain.delete(requestKey(row.slotId,row.scheduledDate));
   render();return true;
  }catch(e){
   if(v!==state.version||read!==state.read)return false;
@@ -261,7 +263,7 @@ function dayProgress(){
    el("div","progress-event-copy",el("div","progress-event-head",el("strong","",title),
      el("span","progress-type",badge),amendmentActions(r,isNote?"note":"dose")),isNote?el("p","entry-note",val(r.text)):medList(r.items),
      e.scheduled?el("p","meta","Recorded time given: "+(hm(r.actualTime)||"Time unavailable")):null,
-     isNote?notePhotoLink(r):confirmationDetails(r),amendmentAudit(r))));
+     isNote?notePhotoLink(r):confirmationDetails(r),isNote?null:undoDoseButton(r),amendmentAudit(r))));
  }
  const noteProblem=state.scheduleAdmin&&state.noteStatus==="error"?el("p","muted","Today’s notes couldn’t load. Tap Refresh to try again."):null;
  const noteLoading=state.scheduleAdmin&&(state.noteStatus==="idle"||state.noteStatus==="loading")?el("p","muted","Loading today’s notes…"):null;
@@ -317,22 +319,28 @@ function render(){
   const collection=el("div","doses");
   for(const s of pending.sort((a,b)=>hm(a.time).localeCompare(hm(b.time)))){
    const day=state.day,key=requestKey(s.id,day);
-   const voided=recorded(s.id,day)?.voided===true;
+   const voided=recorded(s.id,day)?.voided===true, corrected=!voided&&reopened(s.id,day);
    const unknown=state.uncertain.has(key),saving=state.confirming.has(key);
    const heading=el("div","dose-heading",tile("pill","coral"),
     el("div","dose-title",el("time","",hm(s.time)||"Time unavailable"),el("h3","",val(s.label,"Scheduled dose"))),
-    status(false,voided?"Record deleted":unknown?"Check status":saving?"Saving…":""));
+    status(false,voided?"Record deleted":unknown?"Check status":saving?"Saving…":corrected?"Confirmation undone":""));
    const body=el("div","dose-list",medList(s.items));
    if(unknown)body.append(el("p","meta","Save status is uncertain. Check with your team before logging again."));
    const hasItems=Array.isArray(s.items)&&s.items.length>0;
    const a=el("div","actions");
    if(voided)body.append(el("p","meta","The record was deleted. Check with the care team; this is not a prompt to give the dose again."));
+   if(corrected)body.append(el("p","meta","The mistaken confirmation was undone. Verify with the care team before recording a dose."));
    if(!voided&&!unknown&&!saving&&hasItems){
+    if(corrected&&hm(s.time)){
+     const confirm=button("Log after giving","check","button primary",()=>{if(state.day===day&&now().time>=hm(s.time))openRecord(s);});
+     confirm.dataset.confirmTime=hm(s.time);a.append(confirm);
+    }else{
     if(hm(s.time)){
      const confirm=button("Given at "+hm(s.time),"check","button primary",()=>void confirmAtScheduledTime(s,day));
      confirm.dataset.confirmTime=hm(s.time);a.append(confirm);
     }
     a.append(button("Log different time","clock","button",()=>{if(state.day===day)openRecord(s);}));
+    }
    }
    collection.append(el("article","card dose",heading,body,a.childElementCount?a:null));
   }
@@ -385,7 +393,7 @@ function groupedHistory(rows){
   for(const e of group){
    const body=el("div","",el("div","record-title-line",el("h3","",val(e.slotLabel,"Scheduled dose")),amendmentActions(e,"dose")),el("time","",hm(e.actualTime)||"Time unavailable"),
      el("p","meta","Scheduled: "+showDate(e.scheduledDate)+(hm(e.scheduledTime)?" · "+hm(e.scheduledTime):"")),medList(e.items),
-     confirmationDetails(e),e.note?el("p","entry-note",val(e.note)):null,amendmentAudit(e));
+     confirmationDetails(e),undoDoseButton(e),e.note?el("p","entry-note",val(e.note)):null,amendmentAudit(e));
    list.append(el("article","card entry",tile("history"),body,status(true,"Given")));
   }
   section.append(heading,list);wrapper.append(section);
@@ -1072,7 +1080,7 @@ function openDirectoryEditor(operation,person,kind){
 }
 function amendmentAudit(row){
  if(!row.revision)return null;
- return el("div","record-audit",el("p","meta",(row.voided?"Deleted by ":"Edited by ")+val(row.amendedBy,"Unknown")+
+ return el("div","record-audit",el("p","meta",(row.enteredInError?"Confirmation undone by ":row.voided?"Deleted by ":"Edited by ")+val(row.amendedBy,"Unknown")+
   (row.amendedAt?" · "+noteStamp(row.amendedAt):"")),row.amendmentReason?el("p","meta","Reason: "+row.amendmentReason):null);
 }
 function canAmendRow(row,kind){
@@ -1089,9 +1097,10 @@ function amendmentActions(row,kind){
 }
 function amendmentArchive(rows,kind){
  const removed=rows.filter(r=>r.voided);
- if(!removed.length||!state.amendmentsEnabled)return null;
- const section=el("details","card deleted-records",el("summary","","Deleted "+(kind==="note"?"care notes":"medication records")+" ("+removed.length+")"));
- for(const row of removed){
+ const allowed=removed.filter(r=>state.amendmentsEnabled||(kind==="dose"&&r.enteredInError&&r.loggedById===state.member?.id));
+ if(!allowed.length)return null;
+ const section=el("details","card deleted-records",el("summary","","Deleted "+(kind==="note"?"care notes":"and corrected medication records")+" ("+allowed.length+")"));
+ for(const row of allowed){
   const text=kind==="note"?row.text:val(row.slotLabel,"Medication record");
   section.append(el("div","deleted-entry",el("strong","",text),kind==="dose"?
    el("p","meta",showDate(row.actualDate)+" · "+(hm(row.actualTime)||"Time unavailable")):null,amendmentAudit(row)));
@@ -1148,6 +1157,42 @@ function editCareRecord(row,kind,operation){
  });
 }
 
+function undoDoseButton(row){
+ if(!canAmendRow(row,"dose")||!Number.isInteger(row.revision)||row.voided)return null;
+ return button("Undo confirmation","history","button",()=>{
+  const dialog=$("record-dialog"),v=state.version;
+  if(dialog.open)return;
+  const title=el("h2","","Undo confirmation?");title.id="record-title";
+  const check=input("checkbox","dose-not-given");
+  const label=el("label","check-label",check,"I verified that none of the medications in this entry were given.");
+  label.htmlFor=check.id;
+  const feedback=el("p","error");feedback.hidden=true;feedback.setAttribute("role","alert");
+  const cancel=button("Cancel",null,"button",()=>dialog.close());
+  const save=button("Undo confirmation","history","button danger",async()=>{
+   if(save.disabled||!check.checked||v!==state.version)return;
+   save.disabled=cancel.disabled=check.disabled=true;
+   dialog.oncancel=e=>e.preventDefault();
+   try{
+    const out=await api("undo-dose-confirmation",{method:"POST",data:{id:row.id,revision:row.revision,notGiven:true}});
+    if(v!==state.version)return;
+    if(out?.revision!==row.revision+1)throw new ApiError(502);
+    dialog.close();say("Confirmation undone. The dose is back on the schedule.");
+    state.rows=state.rows.map(r=>r.id===row.id?{...r,voided:true,enteredInError:true,revision:out.revision,
+      amendedBy:state.member?.name,amendmentReason:"Accidental confirmation. Medication was not given."}:r);
+    route("today");void loadCare({silent:true});
+   }catch(e){
+    if(v!==state.version)return;
+    if(e.status===401){signout("Your session expired. Sign in again.");return;}
+    feedback.hidden=false;feedback.textContent=e.status===403?"Nurses can undo only their own confirmations during their current shift. Ask Papa.":"Undo wasn’t verified. Close this window and refresh before trying again.";
+   }finally{cancel.disabled=false;dialog.oncancel=null;}
+  });
+  save.disabled=true;check.addEventListener("change",()=>{save.disabled=!check.checked;});
+  dialog.replaceChildren(title,el("p","",val(row.slotLabel,"Scheduled dose")+" · "+showDate(row.scheduledDate)+" · "+hm(row.scheduledTime)),
+   el("p","muted","This returns the dose to the schedule and keeps the original confirmation in Records. If any medication was given, do not undo the full entry."),
+   label,feedback,el("div","actions",cancel,save));
+  dialog.showModal();cancel.focus();
+ });
+}
 async function showScheduleSettings(){
  const dialog=$("record-dialog");
  if(!state.scheduleAdmin||state.load!=="ready"||dialog.open)return;

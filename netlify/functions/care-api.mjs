@@ -5,7 +5,7 @@ const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
   ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["delete-message-everyone","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
-  ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
+  ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["undo-dose-confirmation","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
 const bangkokDay = (instant) => {
@@ -88,7 +88,8 @@ function entry(row) {
     recordedAt:row.recorded_at,
     slotLabel:row.slot_label,
     scheduledTime:String(row.scheduled_time).slice(0,5),
-    ...amendmentFields(row)
+    ...amendmentFields(row),
+    enteredInError:row.entered_in_error===true
   };
 }
 
@@ -463,6 +464,17 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         const clean=z=>({...(z.kind!=="nurse"&&UUID.test(z.id)&&Number.isInteger(z.revision)?{id:z.id,revision:z.revision}:{}),day:z.day,kind:z.kind,label:z.label,starts:z.starts?.slice(0,5)??null,ends:z.ends?.slice(0,5)??null,completedAt:z.completed_at??null,completedBy:z.completed_by_name??null});
         return respond(200,{month,tomorrow,events:rows.data.map(clean),tomorrowEvents:next.data.map(clean)});
       }
+      if(action==="undo-dose-confirmation"){
+        if(!amendmentsEnabled||(!lookup.scheduleAdmin&&actor.role!=="nurse"))return forbidden();
+        const {id,revision,notGiven}=await readBody(request)||{};
+        if(typeof id!=="string"||!UUID.test(id)||!Number.isInteger(revision)||revision<0||revision>=2147483647||notGiven!==true)
+          return bodyInvalid("Select a confirmation and verify the dose was not given.");
+        const r=await upstream("/rest/v1/rpc/care_undo_dose_confirmation",{token,body:{p_id:id,p_version:revision,p_not_given:true}});
+        if(r.status===401)return unauthenticated();
+        if(r.status===403||r.data?.code==="42501")return forbidden();
+        if(r.data?.code==="40001")return fail(409,"This record changed. Refresh before trying again.","amendment_conflict");
+        return r.ok&&r.data===revision+1?respond(200,{revision:r.data}):unavailable();
+      }
       if(action==="amend-record"){
         if(!amendmentsEnabled||(!lookup.scheduleAdmin&&actor.role!=="nurse"))return forbidden();
         const {kind,id,revision,operation,date,time,text,reason}=await readBody(request)||{};
@@ -578,7 +590,7 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         return respond(200, {slots, date, serverNowMs});
       }
       if (action === "history") {
-        const historyFields = "id,slot_id,slot_label,scheduled_time,scheduled_date,actual_date,actual_time,given_by_id,given_by_name,logged_by_id,logged_by_name,items,note,recorded_at"+(amendmentsEnabled?AMENDMENT_COLUMNS:"");
+        const historyFields = "id,slot_id,slot_label,scheduled_time,scheduled_date,actual_date,actual_time,given_by_id,given_by_name,logged_by_id,logged_by_name,items,note,recorded_at"+(amendmentsEnabled?AMENDMENT_COLUMNS+",entered_in_error":"");
         const result = await upstream("/rest/v1/"+(amendmentsEnabled?"care_effective_entries":"care_entries")+"?select=" + historyFields + "&order=actual_date.desc,actual_time.desc,id.desc&limit=500", {token});
         if (!result.ok || !Array.isArray(result.data)) return unavailable();
         let own=new Set();
