@@ -354,6 +354,12 @@ function render(){
      hasAddAction=true;
     }else a.append(different);
    }
+   if(s.oneTime&&s.canRemoveExtra&&!recorded(s.id,day)&&!corrected&&!unknown&&!saving){
+    const remove=button("","trash","icon-button extra-remove-action",()=>openRemoveExtra(s,day));
+    remove.setAttribute("aria-label","Remove one-time dose");remove.title="Remove one-time dose";
+    (a.querySelector(".extra-med-group")||a).append(remove);
+    a.classList.add("with-extra-remove");
+   }
    collection.append(el("article","card dose",heading,body,a.childElementCount?a:null));
   }
   if(!hasAddAction)addFallback();
@@ -1274,6 +1280,40 @@ function undoDoseButton(row){
 }
 function canAddExtraMedication(){
  return Boolean(state.scheduleAdmin||state.member?.role==="nurse");
+}
+function openRemoveExtra(slot,day){
+ const dialog=$("record-dialog"),version=state.version;
+ if(dialog.open||state.load!=="ready"||state.day!==day||!slot.oneTime||!slot.canRemoveExtra||!state.slots.includes(slot)||recorded(slot.id,day)||reopened(slot.id,day))return;
+ const title=el("h2","","Remove one-time dose?");title.id="record-title";
+ const feedback=el("p","error");feedback.hidden=true;feedback.setAttribute("role","alert");
+ const check=input("checkbox","extra-not-given"),affirm=el("label","",check," None of this medication was given.");
+ affirm.htmlFor=check.id;
+ let busy=false;
+ const cancel=button("Keep dose",null,"button",()=>dialog.close());
+ const remove=button("Remove dose","trash","button danger",async()=>{
+  if(busy||!check.checked||version!==state.version)return;
+  busy=true;remove.disabled=cancel.disabled=check.disabled=true;
+  try{
+   const result=await api("remove-extra-medication",{method:"POST",data:{id:slot.id,notGiven:true}});
+   if(version!==state.version)return;
+   if(result?.id!==slot.id)throw new ApiError(502);
+   state.read++;
+   state.slots=state.slots.filter(s=>s.id!==slot.id);
+   dialog.close();dialog.replaceChildren();say("One-time dose removed. No medication records were changed.");render();void loadCare({silent:true});
+  }catch(e){
+   if(version!==state.version)return;
+   if(e.status===401){signout("Your session expired. Sign in again.");return;}
+   feedback.hidden=false;
+   feedback.textContent=e.status===403?"Nurses can only remove their own pending extras while on duty. Ask Papa.":e.status===409?"This dose has a record or is no longer pending. Close and refresh.":"Removal couldn’t be verified. Retry this same dose or refresh.";
+   remove.disabled=e.status===403||e.status===409;
+   if(!remove.disabled)check.disabled=false;
+  }finally{busy=false;cancel.disabled=false;}
+ });
+ remove.disabled=true;check.addEventListener("change",()=>{if(!busy)remove.disabled=!check.checked;});
+ dialog.oncancel=e=>{if(busy)e.preventDefault();};
+ dialog.replaceChildren(title,el("p","muted",showDate(day)+" · "+hm(slot.time)+" Bangkok"),medList(slot.items),
+  el("p","muted","This removes this dose from Today without changing the regular schedule or administration history."),
+  affirm,feedback,el("div","actions",cancel,remove));dialog.showModal();cancel.focus();
 }
 function extraMedicationAction(){
  const b=button("","pill","icon-button extra-med-action",openExtraMedication);

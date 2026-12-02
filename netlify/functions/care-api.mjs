@@ -5,7 +5,7 @@ const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
   ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["delete-message-everyone","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["display-manage","POST"], ["display-pair","POST"], ["display-data","POST"], ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
-  ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["undo-dose-confirmation","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["add-extra-medication","POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
+  ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["undo-dose-confirmation","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["add-extra-medication","POST"], ["remove-extra-medication","POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
 const BANGKOK_DAY = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Bangkok",year:"numeric",month:"2-digit",day:"2-digit"});
 const bangkokDay = (instant) => {
@@ -562,6 +562,17 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         if(r.status===401)return unauthenticated();
         return unavailable();
       }
+      if (action === "remove-extra-medication") {
+        if (!liveOwner || !(lookup.scheduleAdmin || (staffEnabled && actor.role==="nurse"))) return forbidden();
+        const {id,notGiven}=await readBody(request)||{};
+        if (typeof id!=="string" || !UUID.test(id) || notGiven!==true) return bodyInvalid("Confirm that the medication was not given.");
+        const r=await upstream("/rest/v1/rpc/care_remove_extra_medication",{token,body:{p_id:id,p_not_given:true}});
+        if (r.ok && r.data===id) return respond(200,{id});
+        if (r.status===401) return unauthenticated();
+        if (r.status===403 || r.data?.code==="42501") return forbidden();
+        if (["22023","23503"].includes(r.data?.code)) return fail(409,"The dose has a record or is no longer pending. Refresh and check.","extra_not_pending");
+        return unavailable();
+      }
       if (action === "add-extra-medication") {
         if (!liveOwner || !(lookup.scheduleAdmin || (staffEnabled && actor.role==="nurse"))) return forbidden();
         const {id,date,time,name,amount}=await readBody(request)||{};
@@ -617,7 +628,7 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         const result = await upstream("/rest/v1/care_slots?" + query, {token});
         if (!result.ok || !Array.isArray(result.data)) return unavailable();
         const slots = result.data.map(row => ({
-          id:row.id, time:String(row.scheduled_time).slice(0,5), label:row.label, items:row.items,...(row.one_time_added_by?{oneTime:true}:{})
+          id:row.id, time:String(row.scheduled_time).slice(0,5), label:row.label, items:row.items,...(row.one_time_added_by?{oneTime:true,canRemoveExtra:lookup.scheduleAdmin||actor.id===row.one_time_added_by}:{})
         }));
         return respond(200, {slots, date, serverNowMs});
       }

@@ -359,3 +359,7 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 @media(min-width:375px) and (max-width:480px){
  .dose .actions.with-extra-med{grid-template-columns:minmax(0,1fr) 110px}
 }
+
+.extra-remove-action{color:var(--danger,#a63245);flex:0 0 44px}
+.dose .actions.with-extra-remove{display:flex;justify-content:flex-start}
+.dose .actions.with-extra-remove .extra-med-group{flex:0 0 auto}
