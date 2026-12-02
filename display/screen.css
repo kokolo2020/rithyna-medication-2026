@@ -4,10 +4,10 @@ h1,h2,p{margin:0 0 .55em}h1{margin:0;font-size:clamp(1.55rem,5vw,3rem);line-heig
 @media(max-width:680px){.grid{grid-template-columns:1fr}.soft{font-size:.84rem}.topbar,footer{align-items:flex-start}.panel{border-radius:16px}}
 
  .top-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}#sound-status{margin:-4px 0 14px}
-.attention-banner{background:#9d1735;color:white;border:3px solid #e4657b;border-radius:18px;margin:0 0 16px;padding:18px 22px;animation:alert-pulse 3s ease-in-out infinite}
+.attention-banner{background:#9d1735;color:white;border:3px solid #e4657b;border-radius:18px;margin:0 0 16px;padding:18px 22px}.attention-banner.is-active{animation:alert-pulse 1.8s ease-in-out infinite}
 .attention-banner strong{display:block;font-size:clamp(1.5rem,4vw,2.35rem);line-height:1.2}
 .attention-banner p{margin:6px 0 12px;color:#fff4f6}
 .attention-banner button{background:white;color:#86142d;border-color:#fff}
 .alert-label{display:block;font-weight:800;font-size:.8rem;letter-spacing:.1em;text-transform:uppercase;margin-bottom:5px}
-@keyframes alert-pulse{0%,100%{box-shadow:0 0 0 0 #cf31473d}50%{box-shadow:0 0 0 6px #cf31477a}}
-@media(prefers-reduced-motion:reduce){.attention-banner{animation:none}}
+@keyframes alert-pulse{0%,100%{box-shadow:0 0 0 0 #cf31473d}50%{box-shadow:0 0 0 7px #d32f4cbd}}
+@media(prefers-reduced-motion:reduce){.attention-banner.is-active{animation:none}}

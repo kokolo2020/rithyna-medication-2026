@@ -17,6 +17,7 @@ async function api(action,body){
   return await res.json();
  }finally{clearTimeout(timer);}
 }
+const RING_INTERVAL_MS=3000, RING_LIMIT_MS=5*60*1000;
 let audio=null, ringing=null, repeat=null, tones=new Set();
 function stopSound(){
  if(repeat!==null)clearTimeout(repeat);
@@ -27,28 +28,32 @@ function stopSound(){
 function audibleAlert(){
  if(document.visibilityState!=="visible" || !snapshot || performance.now()-receipt>45000)return null;
  const now=snapshot.serverNowMs+Math.max(0,performance.now()-receipt), instant=Date.parse(snapshot.alertAt||"");
- return isoDay(now)===snapshot.day&&Number.isFinite(instant)&&instant<=now&&now-instant<600000&&snapshot.alertAt!==seen?snapshot.alertAt:null;
+ return isoDay(now)===snapshot.day&&Number.isFinite(instant)&&instant<=now&&now-instant<RING_LIMIT_MS&&snapshot.alertAt!==seen?{id:snapshot.alertAt,remaining:RING_LIMIT_MS-(now-instant)}:null;
 }
 function chime(){
  if(audio?.state!=="running")return;
- [660,880,660].forEach((hz,index)=>{
-  const osc=audio.createOscillator(),level=audio.createGain(),t=audio.currentTime+index*.24;
-  osc.type="sine";osc.frequency.value=hz;
-  level.gain.setValueAtTime(.001,t);level.gain.exponentialRampToValueAtTime(.22,t+.035);
-  level.gain.exponentialRampToValueAtTime(.001,t+.21);
+ [784,1047,1175].forEach((hz,index)=>{
+  const osc=audio.createOscillator(),level=audio.createGain(),t=audio.currentTime+index*.19;
+  osc.type="triangle";osc.frequency.value=hz;
+  level.gain.setValueAtTime(.001,t);level.gain.exponentialRampToValueAtTime(.26,t+.025);
+  level.gain.exponentialRampToValueAtTime(.001,t+.165);
   osc.connect(level);level.connect(audio.destination);tones.add(osc);
   osc.onended=()=>{osc.disconnect();level.disconnect();tones.delete(osc);};
-  osc.start(t);osc.stop(t+.23);
+  osc.start(t);osc.stop(t+.18);
  });
 }
 function syncAlertSound(){
- const id=audibleAlert();
+ const id=audibleAlert()?.id;
  if(!id||audio?.state!=="running"){if(ringing)stopSound();return;}
  if(ringing===id)return;
  stopSound();ringing=id;
  const ring=()=>{
-  if(audibleAlert()!==id||audio?.state!=="running"){stopSound();return;}
-  chime();repeat=setTimeout(ring,12000);
+  const active=audibleAlert();
+  if(active?.id!==id||audio?.state!=="running"){
+   stopSound();$("papa-alert").classList.toggle("is-active",Boolean(active));return;
+  }
+  if(active.remaining>=600)chime();
+  repeat=setTimeout(ring,Math.min(RING_INTERVAL_MS,Math.ceil(active.remaining)));
  };
  ring();
 }
@@ -82,7 +87,9 @@ function render(){
   $("next").classList.add("attention");$("doses").replaceChildren();$("appointments").replaceChildren();return;
  }
  const alertTime=Date.parse(snapshot.alertAt||"");
- $("papa-alert").hidden=!Number.isFinite(alertTime)||alertTime>now||now-alertTime>=600000||snapshot.alertAt===seen;
+ const banner=$("papa-alert");
+ banner.hidden=!Number.isFinite(alertTime)||alertTime>now||now-alertTime>=600000||snapshot.alertAt===seen;
+ banner.classList.toggle("is-active",!banner.hidden&&now-alertTime<RING_LIMIT_MS);
  syncAlertSound();
  const time=fmtTime.format(now), doses=snapshot.doses.filter(d=>hhmm(d?.time)&&["pending","recorded","check"].includes(d.status));
  const due=doses.find(d=>d.status==="pending"&&d.time<=time);
