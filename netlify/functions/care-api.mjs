@@ -246,9 +246,8 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
           endpoint="care_message_photo";body={p_sender:b.sender,p_id:b.id};
         }
         if(action==="send-message"){
-          const b=await readBody(request,lookup.scheduleAdmin?MAX_MESSAGE_PHOTO+MAX_BODY:MAX_BODY);
+          const b=await readBody(request,MAX_MESSAGE_PHOTO+MAX_BODY);
           const recipient=b?.recipient??null, jpeg=b?.photo??null;
-          if(jpeg!==null&&(!lookup.scheduleAdmin||actor.role!=="papa"))return forbidden();
           if(jpeg!==null&&!validMessageJpeg(jpeg))return bodyInvalid("Choose a readable photo.");
           if(typeof b?.id!=="string"||!UUID.test(b.id)||typeof b.text!=="string"||(!b.text.trim()&&jpeg===null)||b.text.trim().length>500||
            (lookup.scheduleAdmin?(typeof recipient!=="string"||!UUID.test(recipient)):recipient!==null))

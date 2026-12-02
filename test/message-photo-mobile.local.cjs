@@ -7,15 +7,15 @@ const srv=http.createServer(async(q,r)=>{const p=new URL(q.url,'http://t').pathn
 await new Promise(y=>srv.listen(0,'127.0.0.1',y));
 const browser=await chromium.launch({executablePath:process.env.ICARE_CHROMIUM||'/tmp/icare-chrome',args:['--no-sandbox']});
 try{
- let posted, fetched=0, deleted=false, papaPage;
+ let posted, fetched=0, deleted=false, papaPage, nurseSent=false;
  for(const [parent,width] of [[true,320],[false,390]]){
   const p=await browser.newPage({viewport:{width,height:800},isMobile:true,hasTouch:true});
-  const row=()=>posted&&!deleted?{id:posted.id,sender_kind:'papa',staff_name:'Example nurse',body:'Photo attached.',has_photo:true,message_sender:id(1),sent_at:'2026-12-01T08:00:00Z'}:null;
+  const row=()=>posted&&!deleted?{id:posted.id,sender_kind:nurseSent?'nurse':'papa',staff_name:'Example nurse',body:'Photo attached.',has_photo:true,message_sender:id(nurseSent?2:1),sent_at:'2026-12-01T08:00:00Z'}:null;
   await p.route('**/.netlify/functions/care-api?*',async r=>{
    const a=new URL(r.request().url()).searchParams.get('action');
-   if(a==='send-message')posted=r.request().postDataJSON();
-   if(a==='delete-message-everyone'){assert(parent);assert.deepEqual(r.request().postDataJSON(),{message:posted.id});deleted=true;}
-   if(a==='message-photo'){fetched++;assert.deepEqual(r.request().postDataJSON(),{id:posted.id,sender:id(1)});}
+   if(a==='send-message'){posted=r.request().postDataJSON();if(!parent){nurseSent=true;deleted=false;}}
+   if(a==='delete-message-everyone'){assert(parent);assert.deepEqual(r.request().postDataJSON(),{message:posted.id,sender:id(1),kind:'papa'});deleted=true;}
+   if(a==='message-photo'){fetched++;assert.deepEqual(r.request().postDataJSON(),{id:posted.id,sender:id(nurseSent?2:1)});}
    return r.fulfill({json:{login:{accessToken:'mock'},session:{member:{id:parent?id(1):id(2),name:parent?'Papa':'Example nurse',role:parent?'papa':'nurse'},scheduleAdmin:parent,messagesEnabled:true},schedule:{date:'2026-12-01',slots:[]},history:{entries:[]},
     'message-box':{messages:row()?[row()]:[],nurses:parent?[{id:id(2),name:'Example nurse'}]:[]},'send-message':{sent:true},'delete-message-everyone':{deleted:true},'message-photo':{photo:posted?.photo}}[a]||{}});
   });
@@ -33,7 +33,7 @@ try{
    await pick();await p.getByAltText('Photo to attach').waitFor();await p.getByRole('button',{name:'Send',exact:true}).click();
    await p.getByText('Message sent.',{exact:true}).waitFor();assert.match(posted.photo,/^\/9j\//);assert.equal(posted.text,'');papaPage=p;
   }else{
-   assert.equal(await p.locator('#message-photo').count(),0);
+   assert.equal(await p.locator('#message-photo').count(),1);
    const view=p.getByRole('button',{name:'View photo'}).last();await view.waitFor();assert.equal(fetched,0);await view.click();
    const image=p.getByAltText('Photo attached by Papa');await image.waitFor();assert(await image.evaluate(x=>x.complete&&x.naturalWidth===16));
    assert.equal(fetched,1);
@@ -48,6 +48,15 @@ try{
    await p.clock.fastForward(16000);
    await image.waitFor({state:'detached'});assert.equal(await view.count(),0);
    assert.equal(await p.getByText('Photo attached.',{exact:true}).count(),0);
+   const bytes=await p.evaluate(()=>{const c=document.createElement('canvas');c.width=c.height=12;c.getContext('2d').fillRect(0,0,12,12);return c.toDataURL('image/png').split(',')[1];});
+   await p.locator('#message-photo').setInputFiles({name:'nurse-synthetic.png',mimeType:'image/png',buffer:Buffer.from(bytes,'base64')});
+   await p.getByAltText('Photo to attach').waitFor();
+   await p.getByRole('button',{name:'Send',exact:true}).click();
+   await p.getByText('Message sent.',{exact:true}).waitFor();assert.match(posted.photo,/^\/9j\//);assert.equal(posted.recipient,null);
+   await papaPage.clock.fastForward(16000);
+   const newView=papaPage.getByRole('button',{name:'View photo'}).last();await newView.click();
+   const received=papaPage.getByAltText('Photo attached by nurse');await received.waitFor();
+   assert(await received.evaluate(x=>x.complete&&x.naturalWidth===12));
   }
   assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
   if(!parent)await p.close();

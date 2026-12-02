@@ -1593,13 +1593,13 @@ function openRecord(initialSlot,{defaultTime=""}={}){
 }
 const messageKind={nurse:"Nurse",pt:"PT",ot:"OT"};
 let messagesPanel=null, messageRead=0, lastPreviewKey=null;
-function messageForm({parent=false,send,onSent=()=>{},formLabel="Message",sendLabel="Send"}){
+function messageForm({parent=false,photos=parent,send,onSent=()=>{},formLabel="Message",sendLabel="Send"}){
  const target=el("select","");target.id="message-to";target.required=parent;
- const text=el("textarea","");text.id=formLabel==="Your reply"?"message-reply-text":"message-text";text.rows=2;text.maxLength=500;text.required=!parent;
+ const text=el("textarea","");text.id=formLabel==="Your reply"?"message-reply-text":"message-text";text.rows=2;text.maxLength=500;text.required=!photos;
  text.placeholder="Write a short message…";
  const status=el("p","muted message-status");status.setAttribute("role","status");
  const submit=el("button","button primary",sendLabel);submit.type="submit";
- const file=parent?input("file","message-photo"):null;
+ const file=photos?input("file","message-photo"):null;
  if(file)file.accept="image/jpeg,image/png,image/webp";
  const photoPreview=el("div","message-photo-preview");photoPreview.hidden=true;
  const form=el("form","message-form",parent?label("To nurse","person",target):null,label(formLabel,"note",text),
@@ -1626,7 +1626,7 @@ function messageForm({parent=false,send,onSent=()=>{},formLabel="Message",sendLa
   e.preventDefault();
   const body=text.value.trim(),recipient=parent?target.value:null;
   if(locked||choosing||(!body&&!jpeg)||(parent&&!recipient)){
-   if(parent&&!body&&!jpeg&&!choosing)status.textContent="Write a message or attach a photo.";
+   if(photos&&!body&&!jpeg&&!choosing)status.textContent="Write a message or attach a photo.";
    return;
   }
   if(!retry||retry.text!==body||retry.recipient!==recipient||(retry.photo??null)!==jpeg)
@@ -1696,7 +1696,7 @@ function confirmMessageDismissal(msg){
   status,el("div","actions",cancel,remove));dialog.showModal();cancel.focus();
 }
 function messagePhoto(msg){
- if(msg.has_photo!==true||msg.sender_kind!=="papa"||!uuidLink.test(msg.id||"")||!uuidLink.test(msg.message_sender||""))return null;
+ if(msg.has_photo!==true||!["papa","nurse"].includes(msg.sender_kind)||!uuidLink.test(msg.id||"")||!uuidLink.test(msg.message_sender||""))return null;
  const holder=el("div","message-photo-view"), status=el("small","muted");status.setAttribute("role","status");
  const picture=el("div","message-photo-preview");picture.hidden=true;
  const toggle=button("View photo","camera","button",async()=>{
@@ -1706,7 +1706,7 @@ function messagePhoto(msg){
    const r=await api("message-photo",{method:"POST",data:{id:msg.id,sender:msg.message_sender}});
    if(v!==state.version||!holder.isConnected)return;
    if(typeof r.photo!=="string"||r.photo.length>128000||!/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(r.photo))throw new ApiError(502);
-   const img=el("img","message-photo-image");img.alt="Photo attached by Papa";img.src="data:image/jpeg;base64,"+r.photo;
+   const img=el("img","message-photo-image");img.alt=msg.sender_kind==="papa"?"Photo attached by Papa":"Photo attached by nurse";img.src="data:image/jpeg;base64,"+r.photo;
    picture.replaceChildren(img);picture.hidden=false;toggle.textContent="Hide photo";toggle.setAttribute("aria-expanded","true");status.textContent="";
   }catch(e){
    if(v!==state.version||!holder.isConnected)return;
@@ -1802,7 +1802,7 @@ async function loadMessages(){
 function renderMessages(root){
  if(messagesPanel?.section.isConnected)return;
  const v=state.version,parent=state.scheduleAdmin;
- const editor=messageForm({parent,send:async payload=>{
+ const editor=messageForm({parent,photos:true,send:async payload=>{
   if(v!==state.version)throw new ApiError(401);
   try{return await api("send-message",{method:"POST",data:payload});}
   catch(e){if(e.status===401&&v===state.version)signout("Your session expired. Sign in again.");throw e;}
