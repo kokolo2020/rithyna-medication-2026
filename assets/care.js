@@ -331,16 +331,16 @@ function render(){
    if(voided)body.append(el("p","meta","The record was deleted. Check with the care team; this is not a prompt to give the dose again."));
    if(corrected)body.append(el("p","meta","The mistaken confirmation was undone. Verify with the care team before recording a dose."));
    if(!voided&&!unknown&&!saving&&hasItems){
-    if(corrected&&hm(s.time)){
-     const confirm=button("Log after giving","check","button primary",()=>{if(state.day===day&&now().time>=hm(s.time))openRecord(s);});
-     confirm.dataset.confirmTime=hm(s.time);a.append(confirm);
-    }else{
     if(hm(s.time)){
-     const confirm=button("Given at "+hm(s.time),"check","button primary",()=>void confirmAtScheduledTime(s,day));
+     const confirm=button("Given at "+hm(s.time),"check","button primary",()=>{
+      if(corrected){if(state.day===day&&now().time>=hm(s.time))openRecord(s,{defaultTime:hm(s.time)});}
+      else void confirmAtScheduledTime(s,day);
+     });
      confirm.dataset.confirmTime=hm(s.time);a.append(confirm);
     }
-    a.append(button("Log different time","clock","button",()=>{if(state.day===day)openRecord(s);}));
-    }
+    const different=button("Log different time","clock","button",()=>{if(state.day===day&&(!corrected||now().time>=hm(s.time)))openRecord(s);});
+    if(corrected&&hm(s.time))different.dataset.confirmTime=hm(s.time);
+    a.append(different);
    }
    collection.append(el("article","card dose",heading,body,a.childElementCount?a:null));
   }
@@ -1303,7 +1303,7 @@ async function confirmAtScheduledTime(slot,day){
  }
 }
 
-function openRecord(initialSlot){
+function openRecord(initialSlot,{defaultTime=""}={}){
  const dialog=$("record-dialog");
  if(dialog.open||!state.member||state.load!=="ready")return;
  const v=state.version,member=state.member,openedDate=now().day;
@@ -1317,7 +1317,7 @@ function openRecord(initialSlot){
  notice.setAttribute("aria-live","polite");
  const sample=el("div","");
  const actualDate=input("date","actual-date",asPast?"":current.day);actualDate.max=current.day;actualDate.required=true;
- const actualTime=input("time","actual-time");actualTime.required=true;
+ const actualTime=input("time","actual-time",defaultTime);actualTime.required=true;
  const note=el("textarea");note.id="dose-note";note.maxLength=500;note.rows=2;
  const checked=input("checkbox","given-confirmed");
  const checkedLabel=el("label","check-label",checked,"I verified these medications were already given.");checkedLabel.htmlFor=checked.id;
@@ -1377,6 +1377,9 @@ function openRecord(initialSlot){
   if(!selected||!day||!atDay||!atTime){err("Choose the dose and enter the actual date and time it was given.");return;}
   if(day>n.day||atDay>n.day||(atDay===n.day&&atTime>n.time)){err("Enter a date and time that have already passed.");return;}
   if(!checked.checked){err("Confirm that the medication was already given before saving.");return;}
+  if(reopened(selected.id,day)&&atDay+"T"+atTime<day+"T"+hm(selected.time)){
+   err("For this reopened dose, enter its scheduled time or a later time when it was actually given.");return;
+  }
   const key=requestKey(selected.id,day);
   if(recorded(selected.id,day)||state.uncertain.has(key)||state.confirming.has(key)){updatePreview();return;}
   const req={slotId:selected.id,scheduledDate:day,actualDate:atDay,actualTime:atTime,note:note.value.trim()};
