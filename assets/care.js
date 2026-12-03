@@ -1412,7 +1412,7 @@ const videoPilot=(()=>{
  if(!panel)return null;
  const controls=$("video-controls"),status=$("video-status"),toggle=$("video-toggle"),inner=$("video-inner");
  const stage=$("video-stage"),play=$("video-play");
- let local=null,remote=null;
+ let local=null,remote=null,videoSender=null,facing="user",flipping=false;
  let expanded=false, call=null, nurses=[], pc=null, stream=null, scope=0, timer=null, callChange=0, mediaDeadline=null;
  let busy=false,polling=false,negotiating=false, phase="idle", display="", key="", mediaStatus="", retrySince=0, ignoreId="",permissionDenied=false;
  const eligible=()=>state.videoEnabled&&state.member&&typeof RTCPeerConnection==="function"&&navigator.mediaDevices?.getUserMedia;
@@ -1421,7 +1421,7 @@ const videoPilot=(()=>{
   expanded=value;inner.hidden=!value;toggle.setAttribute("aria-expanded",String(value));draw();
  }
  function stopMedia(){
-  scope++;negotiating=false;phase="idle";clearTimeout(mediaDeadline);mediaDeadline=null;
+  scope++;negotiating=false;phase="idle";videoSender=null;facing="user";flipping=false;clearTimeout(mediaDeadline);mediaDeadline=null;
   const old=pc;pc=null;
   if(old){old.ontrack=null;old.onconnectionstatechange=null;old.close();}
   if(stream){stream.getTracks().forEach(track=>track.stop());stream=null;}
@@ -1524,7 +1524,7 @@ const videoPilot=(()=>{
   if(panel.hidden)return;
   if(!expanded){inner.hidden=true;toggle.setAttribute("aria-expanded","false");return;}
   inner.hidden=false;toggle.setAttribute("aria-expanded","true");
-  const id=call?.id||"",stateKey=JSON.stringify([id,call?.status,call?.outgoing,phase,busy,nurses,permissionDenied]);
+  const id=call?.id||"",stateKey=JSON.stringify([id,call?.status,call?.outgoing,phase,busy,nurses,permissionDenied,flipping,Boolean(videoSender)]);
   if(key!==stateKey){
    key=stateKey;
    if(!call){
@@ -1550,7 +1550,9 @@ const videoPilot=(()=>{
        button("Decline",null,"button",()=>void action("decline"))]));
    }else{
     const join=phase==="idle"?button("Join with camera & mic","video-camera","button primary",()=>void joinMedia()):null;
-    controls.replaceChildren(join,button("End call",null,"button video-end",()=>{
+    const flip=videoSender?button(flipping?"Switching…":"Flip camera",null,"button",()=>void flipCamera()):null;
+    if(flip)flip.disabled=flipping;
+    controls.replaceChildren(...[join,flip].filter(Boolean),button("End call",null,"button video-end",()=>{
      leave();display="You ended the call on this device.";draw();goSoon(600);
     }));
    }
@@ -1592,7 +1594,10 @@ const videoPilot=(()=>{
    local.setAttribute("aria-label","Your video");remote.setAttribute("aria-label","Other caller’s video");
    stage.replaceChildren(remote,local);
    local.srcObject=stream;stage.hidden=false;
-   stream.getTracks().forEach(track=>connection.addTrack(track,stream));
+   stream.getTracks().forEach(track=>{
+    const sender=connection.addTrack(track,stream);
+    if(track.kind==="video")videoSender=sender;
+   });
    connection.ontrack=event=>{
     if(connection!==pc)return;
     remote.srcObject=event.streams[0]||new MediaStream([event.track]);
@@ -1620,6 +1625,32 @@ const videoPilot=(()=>{
    if(s!==scope||v!==state.version)return;
    stopMedia();display="Camera or microphone unavailable. Check browser permissions, then try joining again.";draw();goSoon(750);
   }
+ }
+ async function flipCamera(){
+  if(flipping||!videoSender||!stream||!pc||call?.status!=="accepted"||document.visibilityState!=="visible")return;
+  const epoch=scope,session=state.version,origin=stream,sender=videoSender,previous=facing;
+  const current=()=>epoch===scope&&session===state.version&&stream===origin&&videoSender===sender&&document.visibilityState==="visible";
+  flipping=true;display="";draw();
+  // Some phones cannot open both cameras at once. Stop only video, leaving audio intact.
+  for(const track of origin.getVideoTracks()){track.stop();origin.removeTrack(track);}
+  async function activate(mode){
+   const replacement=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:{exact:mode}},audio:false});
+   const next=replacement.getVideoTracks()[0];
+   let owned=false;
+   try{
+    if(!next||!current())return false;
+    await sender.replaceTrack(next);
+    if(!current())return false;
+    origin.addTrack(next);owned=true;facing=mode;return true;
+   }finally{for(const track of replacement.getTracks())if(!owned||track!==next)track.stop();}
+  }
+  try{await activate(previous==="user"?"environment":"user");}
+  catch{
+   if(current()){
+    try{await activate(previous);if(current())display="Other camera unavailable. Your camera is back on.";}
+    catch{if(current())display="Couldn’t switch cameras. Audio is still on. End and rejoin to restore video.";}
+   }
+  }finally{if(current()){flipping=false;draw();}}
  }
  async function advance(){
   if(negotiating||!call||!pc||phase==="permission")return;

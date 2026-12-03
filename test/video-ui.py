@@ -67,10 +67,15 @@ def serve(r):
  r.fulfill(json=values[op])
 
 instrument = '''
-window.fixtureCaptures=0;window.fixtureTracks=[];
+window.fixtureCaptures=0;window.fixtureTracks=[];window.fixtureFacing=null;
 const original=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
 navigator.mediaDevices.getUserMedia=async opts=>{
  window.fixtureCaptures++;
+ if(opts.video?.facingMode?.exact){
+  window.fixtureFacing=opts.video.facingMode.exact;
+  // Chromium's synthetic device has no facing label; emulate a second camera, not Safari hardware.
+  opts={...opts,video:{...opts.video,facingMode:undefined}};
+ }
  const stream=await original(opts);
  window.fixtureTracks.push(...stream.getTracks());
  return stream;
@@ -87,7 +92,7 @@ window.RTCPeerConnection=class extends NativeRTC{
  }
 };'''
 with sync_playwright() as p:
- browser=p.chromium.launch(executable_path='/tmp/chromium',args=['--no-sandbox','--allow-loopback-in-peer-connection','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required'])
+ browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN','/usr/bin/chromium'),args=['--no-sandbox','--allow-loopback-in-peer-connection','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream','--autoplay-policy=no-user-gesture-required'])
  contexts=[browser.new_context(permissions=['camera','microphone'],viewport={'width':w,'height':860},is_mobile=w<500,has_touch=w<500) for w in (390,820)]
  papa,nurse=[context.new_page() for context in contexts]
  for page,actor in [(papa,'papa'),(nurse,'nurse')]:
@@ -126,16 +131,20 @@ with sync_playwright() as p:
   assert page.evaluate('document.documentElement.scrollWidth === innerWidth')
  papa.wait_for_function('()=>document.querySelector("#video-status").textContent.includes("Connected to")')
  assert call['offer'] is None and call['answer'] is None
+ papa.get_by_role('button',name='Flip camera',exact=True).click()
+ expect(papa.get_by_role('button',name='Flip camera',exact=True)).to_be_enabled()
+ assert papa.evaluate("fixtureFacing==='environment' && fixtureTracks.filter(t=>t.kind==='audio' && t.readyState==='live').length===1")
+ assert papa.evaluate("fixtureTracks.filter(t=>t.kind==='video').map(t=>t.readyState).join(',')==='ended,live'")
  nurse.get_by_role('button',name='End call',exact=True).click()
  for page in (papa,nurse):
   expect(page.locator('#video-stage')).to_be_hidden(timeout=12000)
-  page.wait_for_function('()=>fixtureTracks.length===2 && fixtureTracks.every(t=>t.readyState==="ended")')
+  page.wait_for_function('()=>fixtureTracks.every(t=>t.readyState==="ended")')
  nurse.get_by_role('button',name='Call Papa',exact=True).click()
  expect(papa.locator('#video-status')).to_have_text('Fixture Nurse is calling.',timeout=12000)
  papa.get_by_role('button',name='Decline',exact=True).click()
  expect(nurse.get_by_role('button',name='Call Papa',exact=True)).to_be_enabled(timeout=12000)
  for page in (papa,nurse):
-  assert page.evaluate('fixtureCaptures')==1
+  assert page.evaluate('fixtureCaptures')==(2 if page is papa else 1)
   page.get_by_role('button',name='Sign out',exact=True).click()
   expect(page.locator('#video-panel')).to_be_hidden()
  assert seen[:4]==[('papa','start'),('nurse','accept'),('papa','offer'),('nurse','answer')]

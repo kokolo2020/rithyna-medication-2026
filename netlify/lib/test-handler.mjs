@@ -11,8 +11,12 @@ export const storeKey="call";
 export function createHandler({env,store,transport=fetch,clock=Date.now}){
  const cfg=()=>{
   const vars=env.ICARE_PHONE_TEST_CONFIG?JSON.parse(env.ICARE_PHONE_TEST_CONFIG):env;
-  const {TEST_ORIGIN:origin,TEST_MASTER_KEY:key,TEST_PAPA_CODE:papa,TEST_NURSE_CODE:nurse,TEST_END:expires,
+  const {TEST_ORIGIN:origin,TEST_MASTER_KEY:key,TEST_PAPA_CODE:originalPapa,TEST_NURSE_CODE:originalNurse,TEST_END:originalExpiry,
    TEST_METERED_APP:app,TEST_METERED_KEY:relay,TEST_METERED_USER:turnUser,TEST_METERED_PASSWORD:turnPassword}=vars;
+  // Rotate only the fictional session window, without exporting the existing relay secret.
+  const window=env.ICARE_PHONE_TEST_WINDOW?JSON.parse(env.ICARE_PHONE_TEST_WINDOW):null;
+  if(window&&(origin!=="https://icare-phone-test--icare-isolated-lab.netlify.app"||window.origin!==origin))return null;
+  const [papa,nurse,expires]=window?[window.papa,window.nurse,window.expires]:[originalPapa,originalNurse,originalExpiry];
   const end=Date.parse(expires||""), now=clock();
   const direct=[turnUser,turnPassword].every(x=>typeof x==="string"&&/^[a-z0-9._~-]{8,128}$/i.test(x));
   const byKey=/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(app||"")&&/^[a-z0-9_.~-]{16,256}$/i.test(relay||"");

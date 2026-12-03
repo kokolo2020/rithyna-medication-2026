@@ -44,3 +44,16 @@ test('isolated private calls use session binding, CAS, and short-lived relay def
  assert.equal(stored.offer,null);
  t=now+3600001;assert.equal((await req('session',null,papa)).status,503);
 });
+
+test("reopening the isolated branch requires new codes and preserves short expiry",async()=>{
+ let t=now;
+ const origin='https://icare-phone-test--icare-isolated-lab.netlify.app';
+ const base={...env,TEST_ORIGIN:origin,TEST_END:new Date(now-60000).toISOString()};
+ const window={origin,papa:'123456789021',nurse:'123456789022',expires:new Date(now+3600000).toISOString()};
+ const req=(params,code)=>createHandler({env:{ICARE_PHONE_TEST_CONFIG:JSON.stringify(base),ICARE_PHONE_TEST_WINDOW:JSON.stringify(params)},store:{getWithMetadata:async()=>null},clock:()=>t})(new Request(origin+'/.netlify/functions/care-api?action=login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({role:'papa',name:'Test Papa',password:code})}));
+ assert.equal((await req(window,env.TEST_PAPA_CODE)).status,401);
+ assert.equal((await req(window,window.papa)).status,200);
+ assert.equal((await req({...window,origin:'https://other.netlify.app'},window.papa)).status,503);
+ t=now+3600001;
+ assert.equal((await req(window,window.papa)).status,503);
+});
