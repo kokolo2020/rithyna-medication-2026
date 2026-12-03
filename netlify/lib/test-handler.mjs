@@ -47,6 +47,7 @@ export function createHandler({env,store,transport=fetch,clock=Date.now}){
  const share=(row,a)=>{
   const outgoing=row.caller===a.role;
   return {id:row.id,status:row.status,outgoing,name:a.role==="papa"?"Test Nurse":"Test Papa",expiresAt:new Date(row.exp).toISOString(),
+   remainingMs:Number.isFinite(row.connectedAt)?Math.max(0,row.exp-clock()):null,
    offer:!outgoing&&row.status==="accepted"?row.offer:null,answer:outgoing&&row.status==="accepted"?row.answer:null};
  };
  const active=(r,t)=>r&&r.exp>t&&["ringing","accepted"].includes(r.status);
@@ -85,7 +86,7 @@ export function createHandler({env,store,transport=fetch,clock=Date.now}){
    }
    if(req.method!=="POST"||!["video-command","video-relay"].includes(action))return out(404,{code:"not_found"});
    const b=await body(req),op=action==="video-relay"?"relay":b?.action;
-   if(!b||!["start","accept","decline","end","offer","answer","clear","relay"].includes(op))return out(400,{code:"invalid"});
+   if(!b||!["start","accept","decline","end","offer","answer","clear","relay","connected"].includes(op))return out(400,{code:"invalid"});
    for(let i=0;i<4;i++){
     const prior=await store.getWithMetadata(storeKey,{type:"json"}), r=prior?.data?.window===c.end?prior.data:null, now=clock();
     let next;
@@ -98,7 +99,7 @@ export function createHandler({env,store,transport=fetch,clock=Date.now}){
      const caller=r.caller===a.role;
      next={...r};
      if(op==="accept"&&!caller&&r.status==="ringing"){
-      next.status="accepted";next.calleeSid=a.sid;next.exp=Math.min(c.end,now+8*60000);
+      next.status="accepted";next.calleeSid=a.sid;next.exp=Math.min(c.end,now+90*1000);
      }else if((op==="decline"&&!caller&&r.status==="ringing")||(op==="end"&&(caller||r.status==="accepted"))){
       next.status="ended";next.offer=next.answer=null;next.exp=now;
      }else if(r.status==="accepted"){
@@ -106,6 +107,9 @@ export function createHandler({env,store,transport=fetch,clock=Date.now}){
       if(op==="offer"&&caller&&!r.clear&&!r.offer&&valid)next.offer=s;
       else if(op==="answer"&&!caller&&!r.clear&&r.offer&&!r.answer&&valid)next.answer=s;
       else if(op==="clear"&&caller&&r.answer){next.offer=next.answer=null;next.clear=true;}
+      else if(op==="connected"&&(r.answer||r.clear)){
+       if(!Number.isFinite(r.connectedAt)){next.connectedAt=now;next.exp=Math.min(c.end,now+120000);}
+      }
       else if(op==="relay"){
        const old=r.grants[a.role];
        if(old&&(old.count>=3||now-old.at<8000))return out(429,{code:"relay_limit"});

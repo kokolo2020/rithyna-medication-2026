@@ -40,8 +40,23 @@ test('isolated private calls use session binding, CAS, and short-lived relay def
  assert.equal((await req('video-command',{action:'offer',id,sdp},papa)).status,200);
  assert.equal((await (await req('video-state',null,nurse2)).json()).call,null);
  assert.equal((await (await req('video-state',null,nurse)).json()).call.offer,sdp);
- assert.equal((await req('video-command',{action:'end',id},nurse)).status,200);
- assert.equal(stored.offer,null);
+ assert.equal((await req('video-command',{action:'connected',id},nurse)).status,409);
+ assert.equal((await (await req('video-state',null,papa)).json()).call.remainingMs,null);
+ const initial=t;
+ t+=17000;
+ assert.equal((await req('video-command',{action:'answer',id,sdp},nurse)).status,200);
+ const opened=await (await req('video-command',{action:'connected',id},nurse)).json();
+ assert.equal(opened.call.remainingMs,120000);
+ const expiry=stored.exp;
+ assert.equal(expiry,initial+17000+120000);
+ t+=30000;
+ assert.equal((await (await req('video-command',{action:'connected',id},papa)).json()).call.remainingMs,90000);
+ assert.equal(stored.exp,expiry);
+ t=expiry-1;
+ assert.equal((await (await req('video-state',null,nurse)).json()).call.remainingMs,1);
+ t=expiry;
+ assert.equal((await (await req('video-state',null,papa)).json()).call,null);
+ assert.equal((await req('video-command',{action:'connected',id},nurse)).status,403);
  t=now+3600001;assert.equal((await req('session',null,papa)).status,503);
 });
 

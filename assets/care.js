@@ -1411,7 +1411,8 @@ const videoPilot=(()=>{
  const panel=$("video-panel");
  if(!panel)return null;
  const controls=$("video-controls"),status=$("video-status"),toggle=$("video-toggle"),inner=$("video-inner");
- const stage=$("video-stage"),play=$("video-play");
+ const stage=$("video-stage"),play=$("video-play"),countdown=$("video-countdown");
+ let cutoff=null,countTick=null;
  let local=null,remote=null,videoSender=null,facing="user",flipping=false;
  let expanded=false, call=null, nurses=[], pc=null, stream=null, scope=0, timer=null, callChange=0, mediaDeadline=null;
  let busy=false,polling=false,negotiating=false, phase="idle", display="", key="", mediaStatus="", retrySince=0, ignoreId="",permissionDenied=false;
@@ -1420,7 +1421,23 @@ const videoPilot=(()=>{
  function setExpanded(value){
   expanded=value;inner.hidden=!value;toggle.setAttribute("aria-expanded",String(value));draw();
  }
+ function updateCountdown(){
+  clearTimeout(countTick);countTick=null;
+  if(cutoff===null){countdown.hidden=true;return;}
+  const left=Math.ceil((cutoff-performance.now())/1000);
+  if(left<=0){leave();display="Call ended after two minutes.";draw();goSoon(100);return;}
+  countdown.hidden=false;
+  countdown.textContent="Time left: "+Math.floor(left/60)+":"+String(left%60).padStart(2,"0");
+  countTick=setTimeout(updateCountdown,Math.max(1,Math.min(250,cutoff-performance.now())));
+ }
+ function startCountdown(milliseconds){
+  if(!Number.isFinite(milliseconds))return;
+  const limit=performance.now()+Math.min(120000,Math.max(0,milliseconds));
+  cutoff=cutoff===null?limit:Math.min(cutoff,limit);
+  updateCountdown();
+ }
  function stopMedia(){
+  cutoff=null;clearTimeout(countTick);countTick=null;countdown.hidden=true;countdown.textContent="";
   scope++;negotiating=false;phase="idle";videoSender=null;facing="user";flipping=false;clearTimeout(mediaDeadline);mediaDeadline=null;
   const old=pc;pc=null;
   if(old){old.ontrack=null;old.onconnectionstatechange=null;old.close();}
@@ -1463,6 +1480,10 @@ const videoPilot=(()=>{
   if(result.call&&["ringing","accepted"].includes(result.call.status)){
    if(call?.id!==result.call.id){if(call)stopMedia();display="";}
    call=result.call;
+   if(Number.isFinite(call.remainingMs)){
+    startCountdown(call.remainingMs);
+    if(!call)return;
+   }
    if(!call.outgoing)setExpanded(true);
   }else{
    if(call){stopMedia();display="The call ended or expired.";}
@@ -1614,6 +1635,14 @@ const videoPilot=(()=>{
     if(connection.connectionState==="connected"){
      clearTimeout(mediaDeadline);mediaDeadline=null;
      mediaStatus="Connected to "+call.name+".";
+     if(cutoff===null){
+      const currentScope=scope,id=call.id;
+      startCountdown(120000);
+      void command("connected",{id}).then(out=>{if(out)sync(out,currentScope);}).catch(()=>{
+       // The local deadline still ends this connection if signaling is delayed.
+       if(pc===connection)goSoon(100);
+      });
+     }
     }else if(connection.connectionState==="disconnected"){
      clearTimeout(mediaDeadline);mediaDeadline=setTimeout(couldNotConnect,8000);
      mediaStatus="Connection interrupted…";
