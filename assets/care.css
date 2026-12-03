@@ -384,3 +384,18 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
  :where(#session-nav, #workspace, #sidebar, #mobile-nav) button .icon use{color:ButtonText!important}
  .dose .actions .primary:not(:disabled) > .icon > use[href="#check"]{color:ButtonText}
 }
+
+/* Private personal reminders; no effect on care schedule cards. */
+.papa-reminders-open .icon{color:#6d28a8}
+.papa-reminder{display:flex;align-items:flex-start;justify-content:space-between;gap:.75rem;padding:1rem}
+.papa-reminder-info{min-width:0;overflow-wrap:anywhere}
+.papa-reminder-info p{margin:.25rem 0 .45rem}
+.papa-reminder-actions{display:flex;gap:.5rem;flex-wrap:wrap}
+.papa-reminder-actions .button{min-height:44px}
+.papa-reminder-due{color:#8b3e09;background:#ffedd5}
+.papa-reminder-archive{margin-top:1rem;padding:1rem}
+.papa-reminder-archive summary{cursor:pointer;font-weight:650}
+.papa-reminder-archive .entries{margin-top:.75rem}
+.papa-reminder-form{display:grid;gap:.75rem}
+.papa-reminder-foot{margin-top:1rem}
+@media(max-width:580px){.papa-reminder{flex-direction:column}.papa-reminder-actions{width:100%}}

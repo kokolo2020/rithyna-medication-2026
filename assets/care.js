@@ -91,6 +91,7 @@ async function api(action,{method="GET",data,token=state.token,date,name,id}={})
  return json;
 }
 function signout(message="") {
+ papaReminders={rows:[],status:"idle",seq:papaReminders.seq+1};
  state.nurseCartoon=null;state.appointmentsEnabled=false;state.appointments=[];state.appointmentStatus="idle";state.appointmentMore=false;state.appointmentRead++;
  if(loginParent&&!loginForm.parentNode)loginParent.append(loginForm);
  clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
@@ -141,9 +142,10 @@ function shell(){
  toggle.setAttribute("aria-expanded",String(!state.collapsed));toggle.setAttribute("aria-label",state.collapsed?"Show menu":"Hide menu");toggle.title=state.collapsed?"Show menu":"Hide menu";
 }
 function route(to){
- if(!state.member||(!["today","records","progress"].includes(to)&&!(state.scheduleAdmin&&["notes","calendar","team"].includes(to))&&!(state.messagesEnabled&&to==="messages")&&!(state.appointmentsEnabled&&to==="appointments")))return;
+ if(!state.member||(!["today","records","progress"].includes(to)&&!(state.scheduleAdmin&&["notes","calendar","team"].includes(to))&&!(isPapaReminderOwner()&&to==="reminders")&&!(state.messagesEnabled&&to==="messages")&&!(state.appointmentsEnabled&&to==="appointments")))return;
  if(to!==state.route){messagesPanel=null;const peek=$("message-peek");if(peek){peek.hidden=true;peek.replaceChildren();}}
  state.route=to;render();
+ if(to==="reminders")void loadPapaReminders();
  if(to==="notes"||to==="progress")void loadNotes();
  if(to==="calendar")void loadCalendar();
  if(to==="appointments"||to==="today")void loadAppointments();
@@ -298,6 +300,89 @@ async function showBloodTestHistory(){
   list.textContent="Report months couldn’t load. Close this panel and try again.";
  }
 }
+let papaReminders={rows:[],status:"idle",seq:0};
+const isPapaReminderOwner=()=>Boolean(state.scheduleAdmin&&state.member?.role==="papa");
+async function loadPapaReminders(){
+ if(!isPapaReminderOwner()||state.route!=="reminders")return;
+ const seq=++papaReminders.seq,version=state.version;
+ papaReminders.status="loading";render();
+ try{
+  const rows=dataShape(await api("papa-reminders"),"reminders");
+  if(seq!==papaReminders.seq||version!==state.version)return;
+  papaReminders.rows=rows;papaReminders.status="ready";
+ }catch(e){
+  if(seq!==papaReminders.seq||version!==state.version)return;
+  if(e.status===401){signout("Please sign in again.");return;}
+  papaReminders.status="error";
+ }
+ if(state.route==="reminders")render();
+}
+function renderPapaReminders(root){
+ const actions=el("div","section-head",button("Back to Today","calendar","button",()=>route("today")),
+  button("Refresh","refresh","button",()=>void loadPapaReminders()));
+ if(papaReminders.status==="ready")actions.append(button("Add reminder","plus","button primary",()=>openPapaReminder()));
+ root.replaceChildren(hero("Reminders","Private to Papa · Bangkok time",true),actions);
+ if(papaReminders.status==="ready"){
+  const makeRow=row=>{
+   const time=typeof row.due_time==="string"?row.due_time.slice(0,5):"";
+   const stamp=now(),past=row.due_date<stamp.day||row.due_date===stamp.day&&time&&time<=stamp.time;
+   const item=el("article","card papa-reminder",
+     el("div","papa-reminder-info",el("strong","",row.title),el("p","muted",showDate(row.due_date)+(time?" · "+time:"")),
+     el("span","status"+(row.done?" given":past?" papa-reminder-due":""),row.done?"Done":past?"Due":row.due_date===stamp.day?"Today":"Upcoming")));
+   const toggle=button(row.done?"Reopen":"Mark done","check","button",()=>void writePapaReminder(toggle,{...reminderFields(row),done:!row.done},false));
+   const edit=button("Edit","note","button",()=>openPapaReminder(row));
+   const remove=button("Delete","trash","button",()=>openPapaReminder(row,true));
+   item.append(el("div","papa-reminder-actions",toggle,edit,remove));
+   return item;
+  };
+  const pending=papaReminders.rows.filter(x=>!x.done),done=papaReminders.rows.filter(x=>x.done).reverse();
+  if(pending.length)root.append(el("div","entries papa-reminder-list",...pending.map(makeRow)));
+  else root.append(empty("No pending reminders","Add a personal reminder to get started.","clock"));
+  if(done.length)root.append(el("details","card papa-reminder-archive",el("summary","","Completed ("+done.length+")"),el("div","entries papa-reminder-list",...done.map(makeRow))));
+  root.append(el("p","muted papa-reminder-foot","Reminders appear here. They don’t send phone notifications."));
+ }else if(papaReminders.status==="error")root.append(empty("Reminders couldn’t load","Tap Refresh to try again.","shield"));
+ else root.append(empty("Loading reminders","Retrieving your private list.","clock"));
+ syncClock();
+}
+const reminderFields=row=>({id:row.id,revision:row.revision,title:row.title,date:row.due_date,time:row.due_time?.slice(0,5)||null,done:row.done});
+async function writePapaReminder(control,fields,deleting,error=null,dialog=null){
+ if(!isPapaReminderOwner()||control.disabled)return;
+ const version=state.version;control.disabled=true;if(error)error.textContent="";
+ try{
+  await api(deleting?"papa-reminder-remove":"papa-reminder-save",{method:"POST",data:fields});
+  if(version!==state.version)return;
+  if(dialog?.open)dialog.close();
+  say(deleting?"Reminder deleted.":"Reminder saved.");
+  await loadPapaReminders();
+ }catch(e){
+  if(version!==state.version)return;
+  if(e.status===401){signout("Please sign in again.");return;}
+  const message=e.status===409?"This reminder may have changed. Close this panel if open and tap Refresh.":"Couldn’t save the change. Try again.";
+  if(error)error.textContent=message;
+  else say(message,true);
+  control.disabled=false;
+ }
+}
+function openPapaReminder(row=null,deleting=false){
+ if(!isPapaReminderOwner())return;
+ const dialog=$("record-dialog");
+ if(dialog.open)return;
+ if(!row&&!window.crypto?.randomUUID){say("This browser can’t create a reminder securely.",true);return;}
+ const fields=row?reminderFields(row):{id:window.crypto.randomUUID(),revision:null,done:false,title:"",date:now().day,time:null};
+ const heading=el("h2","",deleting?"Delete reminder?":row?"Edit reminder":"Add reminder");heading.id="record-title";
+ const form=el("form","papa-reminder-form");
+ const title=input("text","papa-reminder-title",fields.title);title.required=true;title.maxLength=160;
+ const date=input("date","papa-reminder-date",fields.date);date.required=true;
+ const time=input("time","papa-reminder-time",fields.time||"");
+ if(deleting)form.append(el("p","","Remove “"+row.title+"” from your reminders?"));
+ else form.append(label("Reminder","note",title),label("Date","calendar",date),label("Bangkok time (optional)","clock",time));
+ const error=el("p","error");error.setAttribute("role","alert");
+ const save=button(deleting?"Delete reminder":"Save reminder",deleting?"trash":"check",deleting?"button danger":"button primary");save.type="submit";
+ const cancel=button("Cancel",null,"button",()=>dialog.close());
+ form.append(error,el("div","papa-reminder-actions",cancel,save));
+ form.addEventListener("submit",event=>{event.preventDefault();void writePapaReminder(save,deleting?fields:{...fields,title:title.value,date:date.value,time:time.value||null},deleting,error,dialog);});
+ dialog.replaceChildren(heading,form);dialog.showModal();
+}
 function render(){
  if(!state.member)return;
  for(const n of document.querySelectorAll("[data-route]")){
@@ -307,6 +392,7 @@ function render(){
  if(["calendar","team"].includes(state.route)&&state.scheduleAdmin)return;
  if(state.route==="appointments"&&state.appointmentsEnabled){renderAppointments(root);return;}
  if(state.route==="messages"&&state.messagesEnabled){renderMessages(root);return;}
+ if(state.route==="reminders"&&isPapaReminderOwner()){renderPapaReminders(root);return;}
  if(state.route==="notes"&&state.scheduleAdmin){renderNotes(root);return;}
  if(state.route==="progress"){
   root.replaceChildren(hero("Today’s progress",showDate(state.day||now().day)),
@@ -323,6 +409,7 @@ function render(){
  const actions=el("div","hero-inline",refreshButton());
  if(today)actions.append(button("View today’s progress","history","button",()=>route("progress")));
  if(today&&state.scheduleAdmin)actions.prepend(button("Add note","note","button",()=>route("notes")));
+ if(today&&isPapaReminderOwner())actions.append(button("Reminders","clock","button papa-reminders-open",()=>route("reminders")));
  if(today&&state.scheduleAdmin){
   const alert=button("Alert iPad","shield","button",()=>void alertFamilyDisplay(alert));
   actions.append(alert);

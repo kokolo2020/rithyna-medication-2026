@@ -3,7 +3,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
-  ["blood-test-history","GET"], ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["delete-message-everyone","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
+  ["papa-reminders","GET"], ["papa-reminder-save","POST"], ["papa-reminder-remove","POST"], ["blood-test-history","GET"], ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["delete-message-everyone","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["display-manage","POST"], ["display-pair","POST"], ["display-data","POST"], ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["undo-dose-confirmation","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["add-extra-medication","POST"], ["remove-extra-medication","POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
@@ -222,6 +222,40 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       const lookup = await getActor(token);
       if (lookup.error) return lookup.error;
       const actor = lookup.actor;
+
+      if(["papa-reminders","papa-reminder-save","papa-reminder-remove"].includes(action)){
+        if(!liveOwner||!lookup.scheduleAdmin||actor.role!=="papa"||actor.id!==liveOwner.id)return forbidden();
+        const select="id,title,due_date,due_time,done,revision";
+        const base="/rest/v1/care_papa_reminders?select="+select+"&owner_id=eq."+actor.id;
+        if(action==="papa-reminders"){
+          const r=await upstream(base+"&order=done.asc,due_date.asc,due_time.asc,id.asc",{token});
+          return r.ok&&Array.isArray(r.data)?respond(200,{reminders:r.data}):unavailable();
+        }
+        const b=await readBody(request,2048);
+        if(!b||typeof b.id!=="string"||!UUID.test(b.id)||
+           (b.revision!==null&&(typeof b.revision!=="string"||!UUID.test(b.revision))))
+          return bodyInvalid("Choose a reminder.");
+        const remove=action==="papa-reminder-remove";
+        if(remove&&b.revision===null)return bodyInvalid("Choose a saved reminder.");
+        let body;
+        if(!remove){
+          const title=typeof b.title==="string"?b.title.trim():"";
+          const date=new Date(typeof b.date==="string"&&DATE.test(b.date)?b.date+"T00:00:00Z":"invalid");
+          if(!title||title.length>160||!Number.isFinite(date.valueOf())||date.toISOString().slice(0,10)!==b.date||
+             !/^[1-9]\d{3}-/.test(b.date)||!(b.time===null||(typeof b.time==="string"&&TIME.test(b.time)))||typeof b.done!=="boolean")
+            return bodyInvalid("Enter a reminder and valid Bangkok date or time.");
+          body={title, due_date:b.date,due_time:b.time,done:b.done,revision:crypto.randomUUID()};
+        }
+        const creating=b.revision===null;
+        const match="&id=eq."+b.id+"&revision=eq."+b.revision;
+        const r=await upstream(creating?"/rest/v1/care_papa_reminders?select="+select:base+match,{
+          token,body:creating?{...body,id:b.id,owner_id:actor.id}:body,
+          verb:remove?"DELETE":creating?"POST":"PATCH",prefer:"return=representation"
+        });
+        if(r.status===409||r.data?.code==="23505"||(r.ok&&Array.isArray(r.data)&&r.data.length===0))
+          return fail(409,"This reminder may have changed. Refresh and try again.","reminder_changed");
+        return r.ok&&Array.isArray(r.data)&&r.data.length===1?respond(200,{reminder:r.data[0]}):unavailable();
+      }
 
       if(action==="blood-test-history"){
         if(!liveOwner||!lookup.scheduleAdmin||actor.role!=="papa"||actor.id!==liveOwner.id)return forbidden();
