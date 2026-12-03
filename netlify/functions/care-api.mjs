@@ -3,7 +3,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
-  ["papa-reminders","GET"], ["papa-reminder-alerts","GET"], ["display-reminder-alerts","POST"], ["papa-reminder-save","POST"], ["papa-reminder-remove","POST"], ["blood-test-history","GET"], ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["delete-message-everyone","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
+  ["video-state","GET"], ["video-command","POST"], ["video-relay","POST"], ["papa-reminders","GET"], ["papa-reminder-alerts","GET"], ["display-reminder-alerts","POST"], ["papa-reminder-save","POST"], ["papa-reminder-remove","POST"], ["blood-test-history","GET"], ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["delete-message-everyone","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["display-manage","POST"], ["display-pair","POST"], ["display-data","POST"], ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["undo-dose-confirmation","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["add-extra-medication","POST"], ["remove-extra-medication","POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
@@ -119,7 +119,17 @@ async function readBody(request, maxBody=MAX_BODY) {
   } catch { return null; }
 }
 
-export function createHandler({env = process.env, transport = fetch, demoNames = false, liveOwner = null, amendmentsEnabled = false, clock = Date.now, staffEnabled=false} = {}) {
+export function liveVideoRelay(raw, now=Date.now()) {
+  if(typeof raw!=="string"||raw.length>2048)return null;
+  try{
+    const {username,password,expiresAt}=JSON.parse(raw);
+    const ttl=Date.parse(expiresAt)-now;
+    if(!(ttl>=15*60000&&ttl<=366*86400000)||!/[a-z]/i.test(username)||!/[a-z]/i.test(password)||
+       ![username,password].every(x=>typeof x==="string"&&/^[a-z0-9._~-]{8,128}$/i.test(x)))return null;
+    return [{urls:["turn:global.relay.metered.ca:80","turns:global.relay.metered.ca:443?transport=tcp"],username,credential:password}];
+  }catch{return null;}
+}
+export function createHandler({env = process.env, transport = fetch, demoNames = false, liveOwner = null, amendmentsEnabled = false, clock = Date.now, staffEnabled=false, videoRelayConfig=null} = {}) {
   return async function careApi(request) {
     const url = new URL(request.url);
     const action = url.searchParams.get("action") || "";
@@ -300,7 +310,27 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
         if(result.status===403||result.data?.code==="42501")return forbidden();
         return result.ok&&result.data?respond(200,result.data):unavailable();
       }
-      if (action === "session") return respond(200, {member:actor,...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),
+      if(["video-state","video-command","video-relay"].includes(action)){
+        const iceServers=liveVideoRelay(videoRelayConfig,clock());
+        if(!iceServers||!liveOwner||!staffEnabled||
+           (actor.role==="papa"?(!lookup.scheduleAdmin||actor.id!==liveOwner.id):actor.role!=="nurse"))return forbidden();
+        const b=action==="video-state"?{}:await readBody(request,32000);
+        const op=action==="video-state"?"state":action==="video-relay"?"relay":b?.action;
+        const callId=b?.id??null,recipient=b?.recipient??null,sdp=b?.sdp??null;
+        if(!b||(action==="video-command"&&!["start","accept","decline","end","offer","answer","clear","connected"].includes(op))||
+           (op==="state"?(callId!==null||recipient!==null||sdp!==null):
+            op==="start"?(callId!==null||sdp!==null||(actor.role==="papa"?!UUID.test(recipient||""):recipient!==null)):
+            !UUID.test(callId||"")||recipient!==null||(["offer","answer"].includes(op)?
+             typeof sdp!=="string"||!sdp.startsWith("v=0\r\n")||Buffer.byteLength(sdp)>28000:sdp!==null)))return bodyInvalid("Invalid video call action.");
+        const r=await upstream("/rest/v1/rpc/care_live_video_rpc",{token,body:{p_action:op,p_id:callId,p_recipient:recipient,p_sdp:sdp}});
+        if(r.status===403||r.data?.code==="42501")return forbidden();
+        if(!r.ok||!r.data)return unavailable();
+        if(r.data.error)return fail(409,"The call is not available.","call_unavailable");
+        if(op==="relay")return r.data.authorized===true?respond(200,{iceServers}):forbidden();
+        return respond(200,{call:r.data.call??null,nurses:Array.isArray(r.data.nurses)?r.data.nurses:[],available:r.data.available!==false});
+      }
+      if (action === "session") return respond(200, {member:actor,
+        ...(liveOwner&&staffEnabled&&liveVideoRelay(videoRelayConfig,clock())&&(lookup.scheduleAdmin||actor.role==="nurse")?{videoEnabled:true,videoRemote:true}:{}),...(lookup.scheduleAdmin?{scheduleAdmin:true}:{}),
         ...(amendmentsEnabled&&lookup.scheduleAdmin?{amendmentsEnabled:true}:{}),
         ...(staffEnabled&&lookup.scheduleAdmin?{staffPinAdmin:true}:{}),
         ...(liveOwner&&(lookup.scheduleAdmin||(staffEnabled&&actor.role==="nurse"))?{appointmentsEnabled:true}:{}),
@@ -770,7 +800,7 @@ export function createLiveHandler({env=process.env,transport=fetch}={}) {
     if (!UUID.test(id||"") || !/^[^\s@]+@[^\s@]+$/.test(email||"") ||
         new URL(request.url).protocol!=="https:" || url!==new URL(request.url).origin ||
         url==="https://icare-isolated-lab.netlify.app" || !db || !key) return unavailable();
-    return createHandler({transport,liveOwner:{id,email},amendmentsEnabled:true,staffEnabled:env.ICARE_LIVE_STAFF_PIN!=="false",env:{SUPABASE_URL:db,SUPABASE_ANON_KEY:key}})(request);
+    return createHandler({transport,liveOwner:{id,email},amendmentsEnabled:true,staffEnabled:env.ICARE_LIVE_STAFF_PIN!=="false",videoRelayConfig:env.ICARE_LIVE_VIDEO_RELAY_CONFIG,env:{SUPABASE_URL:db,SUPABASE_ANON_KEY:key}})(request);
   };
 }
 

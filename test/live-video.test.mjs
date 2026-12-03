@@ -1,0 +1,38 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {createHandler,liveVideoRelay} from "../netlify/functions/care-api.mjs";
+const papa="11111111-1111-4111-8111-111111111111",nurse="22222222-2222-4222-8222-222222222222",call="33333333-3333-4333-8333-333333333333",now=Date.parse("2040-01-01T00:00Z");
+const relay=JSON.stringify({username:"demo-user",password:"demo-pass",expiresAt:new Date(now+86400000).toISOString()});
+test("live video is off by default and returns relay only for an approved participant",async()=>{
+ const calls=[];
+ const transport=async (url,request)=>{
+  const token=request.headers.authorization;
+  const id=token.endsWith("nurse")?nurse:papa;
+  if(url.includes("/auth/v1/user"))return Response.json({id,app_metadata:id===papa?{icare_schedule_admin:!token.endsWith("ordinary")}:{icare_live_staff:true,icare_staff_owner:papa}});
+  if(url.includes("/care_members?"))return Response.json([{user_id:id,display_name:"Fixture",role:id===papa?"papa":"nurse"}]);
+  if(url.includes("/care_has_active_pin_account"))return Response.json(true);
+  assert.ok(url.endsWith("/care_live_video_rpc"));
+  const data=JSON.parse(request.body);
+  calls.push(data);
+  if(data.p_action==="relay")return Response.json({authorized:["Bearer sample-papa"].includes(token)});
+  if(data.p_action==="connected")return Response.json({call:{id:call,remainingMs:120000}});
+  if(data.p_action==="start"&&token.endsWith("nurse"))return Response.json({code:"42501"},{status:403});
+  return Response.json({call:null,nurses:[],available:false});
+ };
+ const make=(videoRelayConfig)=>createHandler({env:{SUPABASE_URL:"https://sample.supabase.co",SUPABASE_ANON_KEY:"sample"},liveOwner:{id:papa,email:"fixture@example.com"},staffEnabled:true,videoRelayConfig,clock:()=>now,transport});
+ const req=(h,action,token,b)=>h(new Request("https://private.example.com/.netlify/functions/care-api?action="+action,{method:b?"POST":"GET",headers:{...(token?{authorization:"Bearer sample-"+token}:{}),...(b?{"content-type":"application/json"}:{})},body:b?JSON.stringify(b):undefined}));
+ assert.equal((await req(make(), "video-state","papa")).status,403);
+ const h=make(relay);
+ assert.equal((await req(h,"video-state",null)).status,401);
+ assert.equal((await req(h,"video-state","ordinary")).status,403);
+ assert.equal(calls.length,0);
+ assert.equal((await req(h,"video-command","papa",{action:"start",recipient:"not-a-uuid"})).status,400);
+ assert.equal((await req(h,"video-command","nurse",{action:"start"})).status,403);
+ assert.equal((await req(h,"video-relay","nurse",{id:call})).status,403);
+ const r=await req(h,"video-relay","papa",{id:call});
+ assert.equal(r.status,200);assert.equal(r.headers.get("cache-control"),"no-store, private");
+ assert.deepEqual((await r.json()).iceServers,liveVideoRelay(relay,now));
+ const c=await req(h,"video-command","papa",{action:"connected",id:call});
+ assert.equal((await c.json()).call.remainingMs,120000);
+ assert.equal(liveVideoRelay(relay,now+86400000),null);
+});
