@@ -92,6 +92,7 @@ async function api(action,{method="GET",data,token=state.token,date,name,id}={})
 }
 function signout(message="") {
  papaReminders={rows:[],status:"idle",seq:papaReminders.seq+1};
+ clearPapaAlerts();
  state.nurseCartoon=null;state.appointmentsEnabled=false;state.appointments=[];state.appointmentStatus="idle";state.appointmentMore=false;state.appointmentRead++;
  if(loginParent&&!loginForm.parentNode)loginParent.append(loginForm);
  clockAnchor=null;clearNoteDraft();state.notes=[];state.noteStatus="idle";state.noteBusy=false;state.noteRead++;
@@ -302,6 +303,60 @@ async function showBloodTestHistory(){
 }
 let papaReminders={rows:[],status:"idle",seq:0};
 const isPapaReminderOwner=()=>Boolean(state.scheduleAdmin&&state.member?.role==="papa");
+let papaAlertPoll=null,papaAlerts=[],papaSeen=new Set(),papaRang=new Set(),papaAudio=null;
+function clearPapaAlerts(){
+ papaAlertPoll=null;papaAlerts=[];papaSeen.clear();papaRang.clear();
+ if(papaAudio){void papaAudio.close().catch(()=>{});papaAudio=null;}
+ const strip=$("papa-reminder-alert-strip");if(strip){strip.hidden=true;strip.replaceChildren();}
+}
+function papaChime(){
+ if(papaAudio?.state!=="running")return;
+ for(const [i,hz] of [784,1047].entries()){
+  const t=papaAudio.currentTime+i*.16, osc=papaAudio.createOscillator(), level=papaAudio.createGain();
+  osc.frequency.value=hz;level.gain.setValueAtTime(.001,t);
+  level.gain.exponentialRampToValueAtTime(.15,t+.02);level.gain.exponentialRampToValueAtTime(.001,t+.14);
+  osc.connect(level);level.connect(papaAudio.destination);osc.start(t);osc.stop(t+.15);
+ }
+}
+async function enablePapaSound(){
+ if(!isPapaReminderOwner())return;
+ try{
+  const Audio=window.AudioContext||window.webkitAudioContext;
+  if(!Audio)throw Error("No audio");
+  papaAudio ||= new Audio();await papaAudio.resume();
+  if(papaAudio.state!=="running")throw Error("No sound");
+  papaChime();say("Reminder sound is on while iCare is open.");
+ }catch{say("Sound couldn’t start. Check your volume and try again.",true);}
+}
+function renderPapaAlerts(){
+ const strip=$("papa-reminder-alert-strip");
+ if(!strip)return;
+ const alerts=isPapaReminderOwner()&&document.visibilityState==="visible"?papaAlerts.filter(a=>!papaSeen.has(a.key)):[];
+ strip.hidden=!alerts.length;
+ if(!alerts.length){strip.replaceChildren();return;}
+ if(alerts.some(a=>!papaRang.has(a.key))&&papaAudio?.state==="running"){
+  for(const a of alerts)papaRang.add(a.key);papaChime();
+ }
+ const set=alerts.map(a=>a.key+":"+a.title).join("|");
+ if(strip.dataset.alertSet===set&&strip.firstChild)return;
+ strip.dataset.alertSet=set;
+ strip.replaceChildren(el("div","",el("strong","","Papa reminder alert"),
+  el("ul","",...alerts.map(a=>el("li","",a.title+" · "+a.hours+"-hour reminder")))),
+  el("div","actions",button("Open Reminders","clock","button",()=>route("reminders")),
+    button("Dismiss","check","button",()=>{for(const a of alerts)papaSeen.add(a.key);renderPapaAlerts();})));
+}
+async function pollPapaAlerts(){
+ if(!isPapaReminderOwner()||document.visibilityState!=="visible"||papaAlertPoll)return;
+ const attempt={},version=state.version;papaAlertPoll=attempt;
+ try{
+  const rows=dataShape(await api("papa-reminder-alerts"),"alerts");
+  if(version!==state.version||papaAlertPoll!==attempt)return;
+  papaAlerts=rows.filter(a=>typeof a?.key==="string"&&typeof a.title==="string"&&[12,4].includes(a.hours));
+  const keys=new Set(papaAlerts.map(a=>a.key));
+  for(const set of [papaSeen,papaRang])for(const key of set)if(!keys.has(key))set.delete(key);
+ }catch{if(version===state.version)papaAlerts=[];}
+ finally{if(papaAlertPoll===attempt){papaAlertPoll=null;renderPapaAlerts();}}
+}
 async function loadPapaReminders(){
  if(!isPapaReminderOwner()||state.route!=="reminders")return;
  const seq=++papaReminders.seq,version=state.version;
@@ -320,7 +375,7 @@ async function loadPapaReminders(){
 function renderPapaReminders(root){
  const actions=el("div","section-head",button("Back to Today","calendar","button",()=>route("today")),
   button("Refresh","refresh","button",()=>void loadPapaReminders()));
- if(papaReminders.status==="ready")actions.append(button("Add reminder","plus","button primary",()=>openPapaReminder()));
+ if(papaReminders.status==="ready")actions.append(button("Add reminder","plus","button primary",()=>openPapaReminder()),button("Test alert sound",null,"button",()=>void enablePapaSound()));
  root.replaceChildren(hero("Reminders","Private to Papa · Bangkok time",true),actions);
  if(papaReminders.status==="ready"){
   const makeRow=row=>{
@@ -339,7 +394,7 @@ function renderPapaReminders(root){
   if(pending.length)root.append(el("div","entries papa-reminder-list",...pending.map(makeRow)));
   else root.append(empty("No pending reminders","Add a personal reminder to get started.","clock"));
   if(done.length)root.append(el("details","card papa-reminder-archive",el("summary","","Completed ("+done.length+")"),el("div","entries papa-reminder-list",...done.map(makeRow))));
-  root.append(el("p","muted papa-reminder-foot","Reminders appear here. They don’t send phone notifications."));
+  root.append(el("p","muted papa-reminder-foot","Timed reminders alert 12 and 4 hours early while iCare and the paired iPad display are open. The iPad shows no reminder details. Date-only reminders have no alerts."));
  }else if(papaReminders.status==="error")root.append(empty("Reminders couldn’t load","Tap Refresh to try again.","shield"));
  else root.append(empty("Loading reminders","Retrieving your private list.","clock"));
  syncClock();
@@ -353,7 +408,7 @@ async function writePapaReminder(control,fields,deleting,error=null,dialog=null)
   if(version!==state.version)return;
   if(dialog?.open)dialog.close();
   say(deleting?"Reminder deleted.":"Reminder saved.");
-  await loadPapaReminders();
+  await loadPapaReminders();void pollPapaAlerts();
  }catch(e){
   if(version!==state.version)return;
   if(e.status===401){signout("Please sign in again.");return;}
@@ -375,7 +430,7 @@ function openPapaReminder(row=null,deleting=false){
  const date=input("date","papa-reminder-date",fields.date);date.required=true;
  const time=input("time","papa-reminder-time",fields.time||"");
  if(deleting)form.append(el("p","","Remove “"+row.title+"” from your reminders?"));
- else form.append(label("Reminder","note",title),label("Date","calendar",date),label("Bangkok time (optional)","clock",time));
+ else form.append(label("Reminder","note",title),label("Date","calendar",date),label("Bangkok time (optional)","clock",time),el("p","muted","Set a time for alerts 12 hours and 4 hours before."));
  const error=el("p","error");error.setAttribute("role","alert");
  const save=button(deleting?"Delete reminder":"Save reminder",deleting?"trash":"check",deleting?"button danger":"button primary");save.type="submit";
  const cancel=button("Cancel",null,"button",()=>dialog.close());
@@ -2055,7 +2110,7 @@ loginForm.addEventListener("submit",async e=>{
   // Removing the successful form lets the browser offer to save the PIN.
   // The app itself never stores it. The same cleared form returns at sign-out.
   loginForm.remove?.();name.value="";say(session.member.role==="nurse"&&auth.arrivalUpdated===false?
-   "You’re signed in. The sign-in message couldn’t be confirmed; let Papa know directly.":"");shell();void loadCare();void loadAppointments();void loadNurseCartoon();if(state.messagesEnabled)void loadMessages();
+   "You’re signed in. The sign-in message couldn’t be confirmed; let Papa know directly.":"");shell();void loadCare();void loadAppointments();void loadNurseCartoon();if(state.messagesEnabled)void loadMessages();void pollPapaAlerts();
  }catch(ex){
   if(v!==state.version)return;
   err.textContent=ex.code==="pick_nurse"?"Select your nurse name.":ex.code==="invalid_nurse_pin"?"Enter the nurse’s six-digit PIN, not Papa’s PIN.":ex.code==="staff_not_enabled"?"Therapist sign-in is not enabled yet.":ex.status===401?"Name or PIN wasn’t accepted.":ex.status===403?"This account does not have care-team access.":"Sign-in is unavailable. Try again or contact your care-team administrator.";
@@ -2067,7 +2122,7 @@ loginForm.addEventListener("submit",async e=>{
 for(const b of document.querySelectorAll("[data-route]"))b.addEventListener("click",()=>route(b.dataset.route));
 $("toggle-nav").addEventListener("click",()=>{state.collapsed=!state.collapsed;shell();});
 setInterval(()=>{
- syncClock();
+ syncClock();void pollPapaAlerts();
  if(state.route==="calendar"&&document.visibilityState==="visible")syncCalendarDone();
  if(state.appointmentsEnabled&&document.visibilityState==="visible"&&state.appointmentStatus==="ready"){
   if(state.route==="today")renderAppointmentPeek();
@@ -2082,6 +2137,7 @@ setInterval(()=>{
  if(state.member&&state.load==="ready"&&state.day!==now().day&&!$("record-dialog").open)void loadCare();
 },15000);
 document.addEventListener("visibilitychange",()=>{
+ if(document.visibilityState==="visible")void pollPapaAlerts();else {papaAlerts=[];renderPapaAlerts();}
  if(state.member&&document.visibilityState==="visible"){
   if(state.route==="calendar"&&!state.calendarLoading&&!$("record-dialog").open&&!$("workspace").querySelector(".calendar-mark-done:disabled"))void loadCalendar();
   void loadCare();

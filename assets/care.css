@@ -399,3 +399,7 @@ label{display:block;font-size:.88rem;font-weight:700}input,select,textarea{font:
 .papa-reminder-form{display:grid;gap:.75rem}
 .papa-reminder-foot{margin-top:1rem}
 @media(max-width:580px){.papa-reminder{flex-direction:column}.papa-reminder-actions{width:100%}}
+
+.reminder-alert-strip{border-color:#d0993a;background:#fff3d6;color:#553711;padding:12px 16px}
+.reminder-alert-strip ul{margin:.4rem 0;padding-left:1.4em}
+.reminder-alert-strip .button{min-height:44px}

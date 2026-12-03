@@ -7,6 +7,28 @@ const fmtDay=new Intl.DateTimeFormat("en-CA",{timeZone:zone,year:"numeric",month
 const isoDay=stamp=>{const t=Object.fromEntries(fmtDay.formatToParts(stamp).map(p=>[p.type,p.value]));return t.year+"-"+t.month+"-"+t.day};
 const getStored=()=>{try{return localStorage.getItem(STORAGE)}catch{return null}};
 let key=getStored(), snapshot=null, receipt=0, requestSeq=0, seen=null;
+let reminderKeys=[], reminderAck=new Set(), reminderPlayed=new Set();
+const ACK_STORE="icare.family.reminder.ack.v1";
+try{const stored=JSON.parse(localStorage.getItem(ACK_STORE)||"[]");if(Array.isArray(stored))reminderAck=new Set(stored.filter(valid).slice(-50));}catch{}
+function renderReminders(){
+ const display=$("personal-alert");
+ if(!display)return;
+ const keys=key&&snapshot&&performance.now()-receipt<=45000&&document.visibilityState==="visible"?
+  reminderKeys.filter(k=>!reminderAck.has(k)):[];
+ display.hidden=!keys.length;
+ if(!keys.length)return;
+ const face=keys.length===1?"A reminder for Papa is coming up.":"Reminders for Papa are coming up.";
+ if($("personal-alert-text").textContent!==face)$("personal-alert-text").textContent=face;
+ if(!audibleAlert()&&audio?.state==="running"&&keys.some(k=>!reminderPlayed.has(k))){
+  for(const k of keys)reminderPlayed.add(k);
+  chime();
+ }
+}
+$("personal-alert-dismiss").onclick=()=>{
+ for(const k of reminderKeys)reminderAck.add(k);
+ try{localStorage.setItem(ACK_STORE,JSON.stringify([...reminderAck].slice(-50)));}catch{}
+ renderReminders();
+};
 function el(tag,txt,cls){const n=document.createElement(tag);if(txt)n.textContent=txt;if(cls)n.className=cls;return n;}
 function row(a,b,cls){const li=el("li");li.append(el("strong",a),el("span",b,"pill"+(cls?" "+cls:"")));return li;}
 async function api(action,body){
@@ -72,11 +94,12 @@ $("test-sound")?.addEventListener("click",async()=>{
   await audio.resume();
   if(audio.state!=="running")throw Error("Audio still paused");
   if(ringing||!audibleAlert())chime();
-  syncAlertSound();soundStatus();
+  syncAlertSound();renderReminders();soundStatus();
  }catch{$("sound-status").textContent="Sound didn’t start. Check the iPad volume, then tap Test sound again.";}
 });
-function render(){
+function render(includeReminders=true){
  $("clock").textContent=fmtTime.format(new Date());
+ if(includeReminders)renderReminders();
  if(!key)return;
  const now=snapshot?snapshot.serverNowMs+Math.max(0,performance.now()-receipt):Date.now();
  $("clock").textContent=fmtTime.format(now);$("date").textContent=fmtDate.format(now);
@@ -121,7 +144,7 @@ if(scanned&&!valid(key)){
 }
 function showPaired(on){$("pair").hidden=on;$("board").hidden=!on;}
 function disconnect(message){
- ++requestSeq;key=null;snapshot=null;seen=null;stopSound();try{localStorage.removeItem(STORAGE);}catch{}
+ ++requestSeq;key=null;snapshot=null;seen=null;reminderKeys=[];reminderPlayed.clear();reminderAck.clear();renderReminders();stopSound();try{localStorage.removeItem(STORAGE);localStorage.removeItem(ACK_STORE);}catch{}
  $("doses").replaceChildren();$("appointments").replaceChildren();$("date").textContent="";showPaired(false);$("pair-status").textContent=message;
 }
 async function refresh(){
@@ -131,6 +154,14 @@ async function refresh(){
   const data=await api("display-data",{key});if(seq!==requestSeq)return;
   if(!Number.isFinite(data.serverNowMs)||!dateOK(data.day)||!Array.isArray(data.doses)||!Array.isArray(data.appointments))throw Error("Invalid response");
   snapshot=data;receipt=performance.now();$("sync").textContent="Live · Updated "+fmtTime.format(data.serverNowMs);
+  render(false);
+  try{
+   const result=await api("display-reminder-alerts",{key});
+   if(seq!==requestSeq)return;
+   reminderKeys=Array.isArray(result.alerts)?result.alerts.map(a=>a?.key).filter(valid).slice(0,50):[];
+   const live=new Set(reminderKeys);
+   for(const k of reminderPlayed)if(!live.has(k))reminderPlayed.delete(k);
+  }catch{if(seq!==requestSeq)return;reminderKeys=[];}
  }catch(e){
   if(seq!==requestSeq)return;
   if(e.status===404){disconnect("This iPad has been unpaired. Ask Papa for a new pairing code.");return;}
@@ -159,6 +190,6 @@ $("forget").onclick=()=>{if(confirm("Disconnect the Family Display on this iPad?
 showPaired(valid(key));render();if(valid(key))void refresh();
 setInterval(()=>{render();},30000);
 setInterval(()=>{if(document.visibilityState==="visible")void refresh();},15000);
-document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){snapshot=null;render();void refresh();}else stopSound();});
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"){snapshot=null;render();void refresh();}else {stopSound();renderReminders();}});
 window.addEventListener("online",()=>void refresh());
 window.addEventListener("offline",()=>{snapshot=null;$("sync").textContent="Not connected. Tap Refresh.";render();});

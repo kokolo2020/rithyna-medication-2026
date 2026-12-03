@@ -3,7 +3,7 @@ const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ROLE = new Set(["papa", "nurse"]);
 const METHODS = new Map([
-  ["papa-reminders","GET"], ["papa-reminder-save","POST"], ["papa-reminder-remove","POST"], ["blood-test-history","GET"], ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["delete-message-everyone","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
+  ["papa-reminders","GET"], ["papa-reminder-alerts","GET"], ["display-reminder-alerts","POST"], ["papa-reminder-save","POST"], ["papa-reminder-remove","POST"], ["blood-test-history","GET"], ["nurse-cartoon","GET"], ["appointments","GET"], ["save-appointment","POST"], ["complete-appointment","POST"], ["message-box","GET"], ["message-photo","POST"], ["send-message","POST"], ["respond-message","POST"], ["dismiss-message","POST"], ["delete-message-everyone","POST"], ["therapist-link","POST"], ["therapist-message","POST"],
   ["display-manage","POST"], ["display-pair","POST"], ["display-data","POST"], ["login", "POST"], ["session", "GET"], ["set-staff-pin","POST"], ["staff-signins","GET"], ["make-staff-picker","POST"], ["staff-picker","POST"], ["schedule", "GET"],
   ["history", "GET"], ["calendar","GET"], ["calendar-photo","GET"], ["save-calendar-photo","POST"], ["directory","GET"], ["save-directory","POST"], ["therapist-photo","GET"], ["save-therapist-photo","POST"], ["amend-record","POST"], ["undo-dose-confirmation","POST"], ["record", "POST"], ["members", "GET"], ["manage", "POST"], ["add-extra-medication","POST"], ["remove-extra-medication","POST"], ["notes","GET"], ["note-photos","GET"], ["add-note","POST"]
 ]);
@@ -12,6 +12,19 @@ const bangkokDay = (instant) => {
   const values = Object.fromEntries(BANGKOK_DAY.formatToParts(instant).map(({type,value}) => [type,value]));
   return values.year + "-" + values.month + "-" + values.day;
 };
+// Both clients use Bangkok reminder dates. The server supplies the clock.
+export function activePapaAlerts(rows, at) {
+  const alerts=[];
+  for(const r of rows) {
+    if(r?.done!==false||!UUID.test(r.id||"")||!realDate(r.due_date)||typeof r.due_time!=="string"||!TIME.test(r.due_time.slice(0,5))||typeof r.title!=="string")continue;
+    const time=r.due_time.slice(0,5), due=Date.parse(r.due_date+"T"+time+":00+07:00");
+    for(const hours of [12,4]){
+      const when=due-hours*3600000;
+      if(when<=at&&when>at-600000)alerts.push({key:r.id+":"+r.due_date+":"+time+":"+hours,title:r.title,hours,when});
+    }
+  }
+  return alerts.sort((a,b)=>a.when-b.when||a.key.localeCompare(b.key)).slice(0,50);
+}
 const MIME = "application/json; charset=utf-8";
 const MAX_BODY = 8192;
 const MAX_MESSAGE_PHOTO = 128000;
@@ -150,6 +163,16 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
     const bodyInvalid = error => fail(400, error, "invalid_request");
 
     try {
+      if(action==="display-reminder-alerts"){
+        if(!liveOwner)return forbidden();
+        const b=await readBody(request,256);
+        if(typeof b?.key!=="string"||!/^[0-9a-f]{64}$/.test(b.key))return bodyInvalid("Check pairing.");
+        const result=await upstream("/rest/v1/rpc/care_display_reminder_alerts",{body:{p_key:b.key}});
+        if(!result.ok)return unavailable();
+        if(result.data===null)return fail(404,"The pairing is not active.","display_not_paired");
+        if(!Array.isArray(result.data)||result.data.length>50||result.data.some(a=>!a||typeof a.key!=="string"||!/^[a-f0-9]{64}$/.test(a.key)))return unavailable();
+        return respond(200,{alerts:result.data.map(a=>({key:a.key}))});
+      }
       if(action==="display-pair"||action==="display-data"){
         if(!liveOwner)return forbidden();
         const b=await readBody(request,256), pairing=action==="display-pair", secret=pairing?b?.code:b?.key;
@@ -223,10 +246,15 @@ export function createHandler({env = process.env, transport = fetch, demoNames =
       if (lookup.error) return lookup.error;
       const actor = lookup.actor;
 
-      if(["papa-reminders","papa-reminder-save","papa-reminder-remove"].includes(action)){
+      if(["papa-reminders","papa-reminder-save","papa-reminder-remove","papa-reminder-alerts"].includes(action)){
         if(!liveOwner||!lookup.scheduleAdmin||actor.role!=="papa"||actor.id!==liveOwner.id)return forbidden();
         const select="id,title,due_date,due_time,done,revision";
         const base="/rest/v1/care_papa_reminders?select="+select+"&owner_id=eq."+actor.id;
+        if(action==="papa-reminder-alerts"){
+          const at=clock(), first=bangkokDay(new Date(at)), last=bangkokDay(new Date(at+86400000));
+          const r=await upstream(base+"&done=eq.false&due_time=not.is.null&due_date=gte."+first+"&due_date=lte."+last,{token});
+          return r.ok&&Array.isArray(r.data)?respond(200,{alerts:activePapaAlerts(r.data,at)}):unavailable();
+        }
         if(action==="papa-reminders"){
           const r=await upstream(base+"&order=done.asc,due_date.asc,due_time.asc,id.asc",{token});
           return r.ok&&Array.isArray(r.data)?respond(200,{reminders:r.data}):unavailable();
